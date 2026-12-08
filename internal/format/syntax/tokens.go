@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"bytes"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -409,9 +410,12 @@ func (t *tokenizer) number(start uint32, rawKind lexer.Kind, rawEnd uint32) uint
 	kind := lexer.KindInt
 	if (rawKind == lexer.KindInt || rawKind == lexer.KindFloat) && rawEnd == end {
 		kind = rawKind
-	} else {
+	} else if _, ok := lexNumber(string(src[start:end])); !ok {
 		t.errorAt(start+numberErrorOffset(src[start:end]), "invalid number literal")
 	}
+	// Otherwise Protobuf has no such literal (0b101, 0x, 1_000), but
+	// protocompile's lexer accepts it; the parser reports it only where it
+	// legalizes a value (legalizeLiterals).
 	t.out.Push(kind, start, end-start)
 	return end
 }
@@ -489,6 +493,98 @@ func numberErrorOffset(text []byte) uint32 {
 	}
 	return 0
 }
+
+// rawNumber is what protocompile's lexNumber records about a number.
+type rawNumber struct {
+	base byte
+	// prefix is the base prefix: "0b", "0o", "0x", "0" for a legacy octal
+	// or "".
+	prefix string
+	// suffix is a `u` suffix.
+	suffix  string
+	isFloat bool
+	// separators reports `_` digit separators.
+	separators bool
+}
+
+// lexNumber parses a raw number like protocompile's lexNumber with buf's
+// options (old-style octal, `u` suffix) and reports whether it is accepted
+// without errtoken.InvalidNumber: its digits after the prefix and suffix
+// are an integer of that base, separators and an empty run included, or a
+// decimal or hexadecimal float.
+func lexNumber(s string) (rawNumber, bool) {
+	n := rawNumber{base: 10}
+	if len(s) >= 2 {
+		switch s[:2] {
+		case "0b", "0B":
+			n.base = 2
+		case "0o", "0O":
+			n.base = 8
+		case "0x", "0X":
+			n.base = 16
+		}
+	}
+	if n.base != 10 {
+		n.prefix = s[:2]
+	}
+	digits := s[len(n.prefix):]
+	legacyOctal := n.prefix == "" && len(s) >= 2 && s[0] == '0' && treatAsOctal(s)
+	if legacyOctal {
+		n.base, n.prefix = 8, "0"
+	}
+	haystack, suffixBase := digits, n.base
+	if strings.ContainsAny(digits, ".EePp") {
+		expIdx := strings.IndexAny(digits, "pP")
+		if expIdx == -1 {
+			expIdx = strings.IndexAny(digits, "eE")
+		}
+		if expIdx != -1 {
+			haystack, suffixBase = haystack[expIdx+1:], 10
+		}
+	}
+	if i := strings.IndexFunc(haystack, func(r rune) bool {
+		return !strings.ContainsRune("_.+-", r) && !isDigitOf(r, suffixBase)
+	}); i != -1 && (haystack[i:] == "u" || haystack[i:] == "U") {
+		n.suffix = haystack[i:]
+		digits = digits[:len(digits)-1]
+	}
+	n.separators = strings.Contains(digits, "_")
+	if !strings.ContainsFunc(digits, func(r rune) bool { return r != '_' && !isDigitOf(r, n.base) }) {
+		return n, true
+	}
+	if legacyOctal && !treatAsOctal(digits) {
+		n.base, n.prefix = 10, ""
+	}
+	n.isFloat = strings.ContainsAny(digits, ".-")
+	switch n.base {
+	case 10:
+		return n, decFloat.MatchString(digits)
+	case 16:
+		return n, hexFloat.MatchString(digits)
+	}
+	return n, false
+}
+
+// protobufBase reports whether protocompile's legalizeLiteral accepts the
+// base of the number: not binary, `0o` octal or a hexadecimal float.
+func (n rawNumber) protobufBase() bool {
+	switch n.base {
+	case 2:
+		return false
+	case 8:
+		return n.prefix == "0"
+	case 16:
+		return !n.isFloat
+	}
+	return true
+}
+
+// decFloat and hexFloat are protocompile's fpRegexp patterns for decimal
+// and hexadecimal floats with `_` digit separators.
+var (
+	decFloat = regexp.MustCompile(`^((?:[0-9]+|[0-9][0-9_]+[0-9])?(?:\.(?:[0-9]+|[0-9][0-9_]+[0-9])?)?)(?:([eEpP])([+-]?[0-9]+|[0-9][0-9_]+[0-9]))?$`)
+	hexFloat = regexp.MustCompile(`^((?:[0-9a-fA-F]+|[0-9a-fA-F][0-9a-fA-F_]+[0-9a-fA-F])?(?:\.(?:[0-9a-fA-F]+|[0-9a-fA-F][0-9a-fA-F_]+[0-9a-fA-F])?)?)(?:([pP])([+-]?[0-9]+|[0-9][0-9_]+[0-9]))?$`)
+)
 
 // treatAsOctal is protocompile's `^[0-9a-dfA-DF_]+$`: a literal with a
 // leading zero is octal unless it looks like a float.

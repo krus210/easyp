@@ -459,8 +459,8 @@ func (p *parser) legalizeDef(parent noun, inOneof bool, d *Decl) {
 
 // legalizeOptionEntry ports protocompile's legalizeOptionEntry for option
 // declarations. Of legalizeValue only the checks on the top-level value are
-// ported (an array, a `<...>` message literal); nested values and literals
-// are not checked.
+// ported (an array, a `<...>` message literal) and, through
+// legalizeLiterals, its number literals; other nested checks are not.
 func (p *parser) legalizeOptionEntry(h *Header, start int) {
 	f := p.f
 	if h.Name.IsZero() {
@@ -475,6 +475,58 @@ func (p *parser) legalizeOptionEntry(h *Header, start int) {
 		p.errorAt(v.Tok, "unexpected array expression in option setting value")
 	case v.Kind == ExprDict && f.Is(v.Tok, "<"):
 		p.errorAt(v.Tok, "cannot use `<...>` for message expression here")
+	}
+	p.legalizeLiterals(nil, h.Value, true)
+}
+
+// legalizeLiterals ports the number checks of protocompile's legalizeValue
+// and legalizeLiteral: buf lexes binary, `0o` octal and hexadecimal float
+// literals, `u` suffixes and digit separators, and reports them only in the
+// values it legalizes. Like legalizeValue, it skips the elements of an
+// array that is an option's whole value or nested in another array.
+func (p *parser) legalizeLiterals(parent, e *Expr, option bool) {
+	if e == nil {
+		return
+	}
+	switch e.Kind {
+	case ExprLiteral:
+		p.legalizeNumber(e.Tok)
+	case ExprArray:
+		if parent == nil && option || parent != nil && parent.Kind == ExprArray {
+			return
+		}
+		for i := range e.Elems {
+			p.legalizeLiterals(e, &e.Elems[i], option)
+		}
+	case ExprDict:
+		for i := range e.Elems {
+			kv := &e.Elems[i]
+			if kv.Kind != ExprField {
+				continue
+			}
+			if kv.X != nil && kv.X.Kind == ExprLiteral {
+				p.legalizeNumber(kv.X.Tok)
+			}
+			p.legalizeLiterals(kv, kv.Y, option)
+		}
+	}
+}
+
+// legalizeNumber reports a number literal Protobuf does not have.
+func (p *parser) legalizeNumber(tok int) {
+	if !p.f.isNumber(tok) {
+		return
+	}
+	text := string(p.f.Text(tok))
+	n, ok := lexNumber(text)
+	switch {
+	case !ok:
+	case !n.protobufBase():
+		p.errorAt(tok, "unsupported base for number literal")
+	case n.suffix != "":
+		p.errorAtOffset(p.f.ts.Starts[tok]+uint32(len(text)-len(n.suffix)), "unrecognized suffix for number literal")
+	case n.separators:
+		p.errorAt(tok, "number literal contains underscores")
 	}
 }
 
@@ -554,6 +606,7 @@ func (p *parser) legalizeFieldLike(d *Decl, start int, inOneof bool) {
 	if h.Value == nil {
 		p.errorAt(start, "missing tag")
 	}
+	p.legalizeLiterals(nil, h.Value, false)
 	if h.Inputs != nil || h.Returns >= 0 || h.Outputs != nil {
 		p.errorAt(signatureStart(h), "unexpected method signature")
 	}
@@ -565,6 +618,13 @@ func (p *parser) legalizeFieldLike(d *Decl, start int, inOneof bool) {
 	case DefField, DefEnumValue:
 		if d.Body != nil {
 			p.errorAt(d.Body.Open, "unexpected body")
+		}
+	}
+	if h.Options != nil {
+		for _, entry := range h.Options.Entries {
+			if !entry.Path.IsZero() {
+				p.legalizeLiterals(nil, entry.Value, true)
+			}
 		}
 	}
 	if h.Def == DefField && h.Type != nil && h.Type.Kind == TypePath {
