@@ -81,19 +81,12 @@ func importPath(f *syntax.File, d *syntax.Decl) []byte {
 // separators and drops parenthesized components and separators without a
 // name, so ( foo . bar ).baz sorts as ".baz".
 func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
-	start := d.Start + 1
-	for start < d.End && f.IsComment(start) {
-		start++
-	}
-	end := start
-	for end < d.End && !f.Is(end, "=") && !f.Is(end, ";") {
-		end++
-	}
-	for end > start && f.IsComment(end-1) {
-		end--
-	}
-
 	name := []byte{'0'}
+	if d.Header.Name.IsZero() {
+		return name
+	}
+	// The name's own tokens, like protocompile's Path.Span.
+	start, end := d.Header.Name.First(), d.Header.Name.Last()+1
 	if path := d.Header.Name; !path.IsZero() && path.Components[0].Ext != nil && !path.Components[0].Ext.IsZero() {
 		// isExtensionOption: the first component is a parenthesized
 		// name; empty parentheses are not an extension.
