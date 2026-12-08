@@ -795,7 +795,8 @@ func (d *defParser) parse() Decl {
 type typePlace uint8
 
 const (
-	typeDecl typePlace = iota
+	_ typePlace = iota
+	typeDecl
 	typeParams
 	typeMethodIns
 	typeMethodOuts
@@ -989,7 +990,8 @@ func (p *parser) parsePath(c *cursor) Path {
 type exprPlace uint8
 
 const (
-	inNone exprPlace = iota
+	_ exprPlace = iota
+	inNone
 	inArray
 	inDict
 )

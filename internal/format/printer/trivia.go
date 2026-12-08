@@ -96,7 +96,8 @@ type trivia struct {
 type scopeMode uint8
 
 const (
-	modeDecl scopeMode = iota
+	_ scopeMode = iota
+	modeDecl
 	modeList
 	modeDict
 )

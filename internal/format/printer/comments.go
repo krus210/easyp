@@ -15,7 +15,8 @@ import (
 type gapStyle uint8
 
 const (
-	gapNone gapStyle = iota
+	_ gapStyle = iota
+	gapNone
 	gapSpace
 	gapNewline
 	// gapSoftline is a space in a flat group and a line break otherwise.

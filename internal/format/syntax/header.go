@@ -71,7 +71,8 @@ type TypeKind uint8
 
 const (
 	// TypePath is a named type such as `int32` or `.foo.Bar`.
-	TypePath TypeKind = iota
+	_ TypeKind = iota
+	TypePath
 	// TypePrefixed is a type with a label or `stream` before it.
 	TypePrefixed
 	// TypeGeneric is `map<K, V>`.
@@ -108,7 +109,8 @@ type ExprKind uint8
 const (
 	// ExprLiteral is a number or a string; adjacent strings form one
 	// compound literal.
-	ExprLiteral ExprKind = iota
+	_ ExprKind = iota
+	ExprLiteral
 	// ExprPath is an identifier or a qualified name.
 	ExprPath
 	// ExprPrefixed is `-` followed by an expression.
@@ -208,7 +210,8 @@ type DefKind uint8
 
 const (
 	// DefField is `[label] type name = tag [options];`.
-	DefField DefKind = iota
+	_ DefKind = iota
+	DefField
 	// DefEnumValue is `NAME = number [options];`.
 	DefEnumValue
 	// DefMessage, DefEnum, DefService, DefOneof and DefExtend are
