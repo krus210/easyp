@@ -142,12 +142,16 @@ func (p *printer) spaceBetween(d *syntax.Decl, a, b int) bool {
 	case f.Is(a, "."), f.Is(a, "("), f.Is(a, "["), f.Is(a, "<"), f.Is(a, "-"):
 		return false
 	case f.Is(b, "."):
-		return !(f.Is(a, ")") || f.Kind(a) == lexer.KindIdent && !typePrefixes[string(f.Text(a))])
+		// `.` continues a path after an identifier or `)`, but starts a fully
+		// qualified type after a label such as `repeated`.
+		pathContinues := f.Is(a, ")") || f.Kind(a) == lexer.KindIdent && !typePrefixes[string(f.Text(a))]
+		return !pathContinues
 	case f.Is(b, "<"):
 		return !f.Is(a, "map")
 	case f.Is(b, "("):
 		// The method name and its input list are tight: `rpc Name(Req)`.
-		return !(f.Is(d.Start, "rpc") && a == p.nextCode(d.Start))
+		methodName := f.Is(d.Start, "rpc") && a == p.nextCode(d.Start)
+		return !methodName
 	}
 	return true
 }

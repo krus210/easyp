@@ -117,6 +117,7 @@ func newApp() *cli.App {
 			api.SchemaGen{},
 			api.Validate{},
 			api.BreakingCheck{},
+			api.Format{},
 		),
 		Flags: []cli.Flag{
 			flags.Frozen(),
