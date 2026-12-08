@@ -17,7 +17,7 @@ const indentUnit = "  "
 // with exactly one newline.
 func Print(dst []byte, f *syntax.File) []byte {
 	p := printer{f: f, out: dst}
-	if p.scope(canonicalOrder(f.Decls), 0, true) {
+	if p.scope(canonicalOrder(f), 0, true) {
 		p.out = append(p.out, '\n')
 	}
 	return p.out
