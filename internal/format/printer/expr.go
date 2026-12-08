@@ -203,7 +203,7 @@ func (p *printer) printArray(e *syntax.Expr, gap gapStyle) {
 			restore()
 		}
 		p.emitTriviaSlot(slots, n)
-		p.emitCloseTrivia(closeComments, slots.blankBeforeClose)
+		p.emitCloseTrivia(closeComments, slots.hasBlankBeforeClose())
 	})
 
 	restoreClose := p.ctx.with(closeTrailingMods(outerLineToBlock)...)
@@ -314,7 +314,7 @@ func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
 		p.emitTriviaSlot(slots, n)
 		switch {
 		case len(closeComments) > 0:
-			p.emitCloseComments(closeComments, slots.blankBeforeClose)
+			p.emitCloseComments(closeComments, slots.hasBlankBeforeClose())
 		case p.pendingHasComments():
 			// No blank line kept: with separators elided a reparse could
 			// not reslot it.

@@ -48,6 +48,16 @@ var dropsComments = map[string][]string{
 	"upstream/buf/proto2/option/v1/option_message_field.proto": {"Leadingcommenton','"},
 }
 
+// duplicatesComments lists corpus cases on which the reference buf prints
+// comments twice. EasyP prints what buf prints, so the comments invariant
+// expects the listed comments once more.
+var duplicatesComments = map[string][]string{
+	// An unclosed `<` is its own close token, so the comment before it is
+	// printed before the open bracket and again before the close.
+	"broken/fuzz_comment_before_unclosed_angle.proto":            {""},
+	"broken/fuzz_comment_before_unclosed_angle_in_options.proto": {"c", "d"},
+}
+
 // corpusCase is one input and what the pinned buf makes of it: the
 // formatted output in golden when buf formats it, or buf's stderr in stderr
 // when buf rejects it. Exactly one of the two files exists.
@@ -218,6 +228,8 @@ func TestCorpusKeepsComments(t *testing.T) {
 			want := slices.DeleteFunc(commentTexts(t, input), func(text string) bool {
 				return slices.Contains(dropsComments[tc.name], text)
 			})
+			want = append(want, duplicatesComments[tc.name]...)
+			slices.Sort(want)
 			assert.Equal(t, want, commentTexts(t, got))
 		})
 	}

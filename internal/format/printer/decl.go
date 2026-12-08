@@ -286,7 +286,7 @@ func (p *printer) printCompactOptions(co *syntax.CompactOptions) {
 				}
 			}
 			p.emitTriviaSlot(slots, n)
-			p.emitCloseTrivia(closeComments, slots.blankBeforeClose)
+			p.emitCloseTrivia(closeComments, slots.hasBlankBeforeClose())
 		})
 		p.emitTrivia(gapNone)
 		p.emitCloseTok(co.Close, p.f.Text(co.Close), closeComments)

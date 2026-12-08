@@ -347,7 +347,7 @@ func (p *printer) body(b *syntax.Body) {
 		}
 		p.scope(s, b.Decls, srcIdx, false)
 		if len(closeComments) > 0 || p.pendingHasComments() {
-			p.emitCloseComments(closeComments, s.blankBeforeClose)
+			p.emitCloseComments(closeComments, s.hasBlankBeforeClose())
 		}
 	})
 	p.emitCloseTok(b.Close, p.f.Text(b.Close), closeComments)
@@ -360,7 +360,9 @@ func (p *printer) scopeHasAttachedComments(open int) bool {
 	openItem := int(t.itemOf[open])
 	closeItem := int(t.match[openItem])
 	if closeItem < 0 {
-		return false
+		// An unfused bracket is its own close token, like protocompile's
+		// StartEnd of a leaf token, and has no interior.
+		return hasComment(t.tokens[open].trailing) || hasComment(t.tokens[open].leading)
 	}
 	if hasComment(t.tokens[open].trailing) || hasComment(t.tokens[t.items[closeItem].tok].leading) {
 		return true

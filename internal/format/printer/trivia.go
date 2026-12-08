@@ -63,6 +63,12 @@ func (s *scope) hasBlankBefore(i int) bool {
 	return s != nil && i < len(s.blankBefore) && s.blankBefore[i]
 }
 
+// hasBlankBeforeClose reports a blank line before the end of the scope; an
+// unfused bracket has no scope.
+func (s *scope) hasBlankBeforeClose() bool {
+	return s != nil && s.blankBeforeClose
+}
+
 func (s *scope) hasComments() bool {
 	if s == nil {
 		return false
