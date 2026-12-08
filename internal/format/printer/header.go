@@ -70,10 +70,11 @@ func importPath(f *syntax.File, d *syntax.Decl) []byte {
 }
 
 // optionSortName mirrors protocompile's optionSortName: "0" for a plain option
-// or "1" for an extension option (its name starts with `(`), followed by the
-// canonical option name.
+// or "1" for an extension option (its name starts with a non-empty `(...)`),
+// followed by the canonical option name.
 //
-// A name written without whitespace or comments is its own canonical form.
+// A name written without whitespace, comments or unclosed parentheses
+// around a name is its own canonical form.
 // Otherwise protocompile's Path.Canonicalized keeps the identifiers and
 // separators outside parentheses and drops every parenthesized extension
 // component, so ( foo . bar ).baz sorts as ".baz".
@@ -91,8 +92,9 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 	}
 
 	name := []byte{'0'}
-	if path := d.Header.Name; !path.IsZero() && path.Components[0].Ext != nil {
-		// isExtensionOption: the first component is parenthesized.
+	if path := d.Header.Name; !path.IsZero() && path.Components[0].Ext != nil && !path.Components[0].Ext.IsZero() {
+		// isExtensionOption: the first component is a parenthesized
+		// name; empty parentheses are not an extension.
 		name[0] = '1'
 	}
 	tight := true
@@ -101,9 +103,10 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 			tight = false
 			break
 		}
-		// Parentheses that are empty or left unclosed do not tightly
-		// wrap an extension name, so the name is not canonical.
-		if m := f.Match(i); f.Is(i, "(") && m >= 0 && (m == i+1 || len(f.Text(m)) == 0) {
+		// Unclosed parentheses around a name do not tightly wrap it, so
+		// the path is not canonical. Empty ones hold no extension name
+		// and are kept as written.
+		if m := f.Match(i); f.Is(i, "(") && m > i+1 && len(f.Text(m)) == 0 {
 			tight = false
 			break
 		}
