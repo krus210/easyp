@@ -1,5 +1,10 @@
 package printer
 
+import (
+	"bytes"
+	"strings"
+)
+
 // writer emits text the way protocompile's dom renderer does for a layout
 // that never breaks on width: whitespace is buffered, consecutive spaces and
 // consecutive line breaks merge to the larger count, a line break discards
@@ -9,8 +14,8 @@ type writer struct {
 	out              []byte
 	spaces, newlines int
 	level            int
-	// breaks counts line break requests; a group whose printing requested
-	// one is broken.
+	// breaks counts line break requests and texts containing a line break;
+	// a group that printed one is broken, like dom's layoutFlat.
 	breaks int
 }
 
@@ -27,11 +32,17 @@ func (w *writer) text(s []byte) {
 	if len(s) == 0 {
 		return
 	}
+	if bytes.IndexByte(s, '\n') >= 0 {
+		w.breaks++
+	}
 	w.flush()
 	w.out = append(w.out, s...)
 }
 
 func (w *writer) textString(s string) {
+	if strings.IndexByte(s, '\n') >= 0 {
+		w.breaks++
+	}
 	w.flush()
 	w.out = append(w.out, s...)
 }
