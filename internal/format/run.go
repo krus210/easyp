@@ -9,6 +9,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+
+	"github.com/easyp-tech/easyp/internal/format/syntax"
 )
 
 // Options configures Run.
@@ -66,8 +68,20 @@ func failuref(format string, args ...any) error {
 	return &Failure{Message: fmt.Sprintf(format, args...)}
 }
 
+// sourceFailure reports a file that cannot be formatted like buf reports a
+// file it rejects: "<path>:<line>:<column>:<message>".
+func sourceFailure(path string, err error) error {
+	var synErr *syntax.Error
+	if errors.As(err, &synErr) {
+		return failuref("%s:%d:%d:%s", path, synErr.Line, synErr.Column, synErr.Message)
+	}
+	return fmt.Errorf("%s: %w", path, err)
+}
+
 // Run formats the selected files and writes them where Options says. Nothing
-// is written unless every file formats.
+// is written unless every file formats: a file with syntax errors that buf
+// rejects, or whose formatting would lose source (see Source), fails the run
+// with a *Failure at its first error.
 func Run(ctx context.Context, opts Options) error {
 	if opts.StdinFilepath != "" {
 		return runStdin(ctx, opts)
@@ -89,7 +103,7 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		formatted[i], err = Source(sources[i])
 		if err != nil {
-			return fmt.Errorf("%s: %w", file.display, err)
+			return sourceFailure(file.display, err)
 		}
 		if !bytes.Equal(sources[i], formatted[i]) {
 			changed = append(changed, i)
@@ -153,7 +167,7 @@ func runStdin(ctx context.Context, opts Options) error {
 	}
 	formatted, err := Source(src)
 	if err != nil {
-		return fmt.Errorf("%s: %w", opts.StdinFilepath, err)
+		return sourceFailure(opts.StdinFilepath, err)
 	}
 	if opts.Diff {
 		if err := writeDiff(ctx, opts.Stdout, src, formatted, opts.StdinFilepath); err != nil {
