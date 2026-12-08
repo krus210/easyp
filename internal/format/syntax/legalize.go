@@ -479,18 +479,19 @@ func (p *parser) legalizeOptionEntry(h *Header, start int) {
 	p.legalizeLiterals(nil, h.Value, true)
 }
 
-// legalizeLiterals ports the number checks of protocompile's legalizeValue
+// legalizeLiterals ports the literal checks of protocompile's legalizeValue
 // and legalizeLiteral: buf lexes binary, `0o` octal and hexadecimal float
-// literals, `u` suffixes and digit separators, and reports them only in the
-// values it legalizes. Like legalizeValue, it skips the elements of an
-// array that is an option's whole value or nested in another array.
+// literals, `u` suffixes, digit separators and string prefixes, and reports
+// them only in the values it legalizes. Like legalizeValue, it skips the
+// elements of an array that is an option's whole value or nested in another
+// array.
 func (p *parser) legalizeLiterals(parent, e *Expr, option bool) {
 	if e == nil {
 		return
 	}
 	switch e.Kind {
 	case ExprLiteral:
-		p.legalizeNumber(e.Tok)
+		p.legalizeLiteral(e.Tok)
 	case ExprArray:
 		if parent == nil && option || parent != nil && parent.Kind == ExprArray {
 			return
@@ -505,15 +506,22 @@ func (p *parser) legalizeLiterals(parent, e *Expr, option bool) {
 				continue
 			}
 			if kv.X != nil && kv.X.Kind == ExprLiteral {
-				p.legalizeNumber(kv.X.Tok)
+				p.legalizeLiteral(kv.X.Tok)
 			}
 			p.legalizeLiterals(kv, kv.Y, option)
 		}
 	}
 }
 
-// legalizeNumber reports a number literal Protobuf does not have.
-func (p *parser) legalizeNumber(tok int) {
+// legalizeLiteral reports a number literal or a string prefix Protobuf does
+// not have.
+func (p *parser) legalizeLiteral(tok int) {
+	if p.f.isString(tok) {
+		if len(stringPrefix(p.f.Text(tok))) > 0 {
+			p.errorAt(tok, "unrecognized prefix for string literal")
+		}
+		return
+	}
 	if !p.f.isNumber(tok) {
 		return
 	}
