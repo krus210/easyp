@@ -75,11 +75,11 @@ func importPath(f *syntax.File, d *syntax.Decl) []byte {
 // or "1" for an extension option (its name starts with a non-empty `(...)`),
 // followed by the canonical option name.
 //
-// A name written without whitespace, comments or unclosed parentheses
-// around a name is its own canonical form.
-// Otherwise protocompile's Path.Canonicalized keeps the identifiers and
-// separators outside parentheses and drops every parenthesized extension
-// component, so ( foo . bar ).baz sorts as ".baz".
+// A well-formed name written without whitespace, comments or unclosed
+// parentheses around a name is its own canonical form. Otherwise
+// protocompile's Path.Canonicalized keeps the identifiers and their
+// separators and drops parenthesized components and separators without a
+// name, so ( foo . bar ).baz sorts as ".baz".
 func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 	start := d.Start + 1
 	for start < d.End && f.IsComment(start) {
@@ -99,7 +99,7 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 		// name; empty parentheses are not an extension.
 		name[0] = '1'
 	}
-	tight := separated(d.Header.Name)
+	tight := wellFormed(d.Header.Name)
 	for i := start; tight && i < end; i++ {
 		if i > start && (f.IsComment(i) || len(f.Gap(i)) > 0) || unrecognized(f, i) {
 			tight = false
@@ -113,29 +113,33 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 			break
 		}
 	}
-	depth := 0
-	for i := start; i < end; i++ {
-		switch {
-		case tight:
+	if tight {
+		for i := start; i < end; i++ {
 			name = append(name, f.Text(i)...)
-		case f.IsComment(i), unrecognized(f, i):
-		case f.Is(i, "("):
-			depth++
-		case f.Is(i, ")"):
-			depth--
-		case depth == 0:
-			name = append(name, f.Text(i)...)
+		}
+		return name
+	}
+	for _, c := range d.Header.Name.Components {
+		if c.Name < 0 {
+			continue
+		}
+		if c.Sep >= 0 {
+			name = append(name, f.Text(c.Sep)...)
+		}
+		if f.Kind(c.Name) == lexer.KindIdent {
+			name = append(name, f.Text(c.Name)...)
 		}
 	}
 	return name
 }
 
-// separated reports whether every component of path after the first, also
-// inside parentheses, follows a separator, as protocompile's
-// Path.isCanonical requires: `(00!)` is two components.
-func separated(path syntax.Path) bool {
+// wellFormed reports whether every component of path, also inside
+// parentheses, has a name and every component after the first follows a
+// separator, as protocompile's Path.isCanonical requires: `(00!)` is two
+// components and a trailing `.` has no name.
+func wellFormed(path syntax.Path) bool {
 	for i, c := range path.Components {
-		if i > 0 && c.Sep < 0 || c.Ext != nil && !separated(*c.Ext) {
+		if c.Name < 0 || i > 0 && c.Sep < 0 || c.Ext != nil && !wellFormed(*c.Ext) {
 			return false
 		}
 	}
