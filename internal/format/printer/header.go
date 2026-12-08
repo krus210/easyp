@@ -13,16 +13,20 @@ import (
 // canonicalOrder returns the file-level declarations in buf's canonical
 // header order (protocompile sortFileDeclsForFormat): syntax or edition,
 // package, imports, file options, then everything else in source order.
-// Imports are sorted by path with `import option` last; the sort is stable,
-// so duplicates keep their source order.
+// Imports are sorted by path with `import option` last, options by name with
+// plain names before extensions; the sort is stable, so duplicates keep their
+// source order.
 func canonicalOrder(f *syntax.File) []syntax.Decl {
 	sorted := slices.Clone(f.Decls)
 	slices.SortStableFunc(sorted, func(a, b syntax.Decl) int {
 		if c := cmp.Compare(rank(a.Kind), rank(b.Kind)); c != 0 {
 			return c
 		}
-		if a.Kind == syntax.DeclImport {
+		switch a.Kind {
+		case syntax.DeclImport:
 			return compareImports(f, &a, &b)
+		case syntax.DeclOption:
+			return bytes.Compare(optionSortName(f, &a), optionSortName(f, &b))
 		}
 		return 0
 	})
@@ -61,4 +65,53 @@ func importPath(f *syntax.File, d *syntax.Decl) []byte {
 		}
 	}
 	return nil
+}
+
+// optionSortName mirrors protocompile's optionSortName: "0" for a plain option
+// or "1" for an extension option (its name starts with `(`), followed by the
+// canonical option name.
+//
+// A name written without whitespace or comments is its own canonical form.
+// Otherwise protocompile's Path.Canonicalized keeps the identifiers and
+// separators outside parentheses and drops every parenthesized extension
+// component, so ( foo . bar ).baz sorts as ".baz".
+func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
+	start := d.Start + 1
+	for start < d.End && f.IsComment(start) {
+		start++
+	}
+	end := start
+	for end < d.End && !f.Is(end, "=") && !f.Is(end, ";") {
+		end++
+	}
+	for end > start && f.IsComment(end-1) {
+		end--
+	}
+
+	name := []byte{'0'}
+	if f.Is(start, "(") {
+		name[0] = '1'
+	}
+	tight := true
+	for i := start + 1; i < end; i++ {
+		if f.IsComment(i) || len(f.Gap(i)) > 0 {
+			tight = false
+			break
+		}
+	}
+	depth := 0
+	for i := start; i < end; i++ {
+		switch {
+		case tight:
+			name = append(name, f.Text(i)...)
+		case f.IsComment(i):
+		case f.Is(i, "("):
+			depth++
+		case f.Is(i, ")"):
+			depth--
+		case depth == 0:
+			name = append(name, f.Text(i)...)
+		}
+	}
+	return name
 }
