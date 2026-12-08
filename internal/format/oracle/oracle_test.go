@@ -131,6 +131,7 @@ func span(src []byte, spans []oracle.Span, i int) string {
 // position is not observable. The protocompile message is kept as the
 // reason. An input that starts agreeing must be removed from the list.
 var unportedFirstErrors = map[string]string{
+	"broken/fuzz_braces_in_extension_name.proto":                       "missing option setting value",
 	"grammar/angle_semicolons.proto":                                   "cannot use `<...>` for message expression here",
 	"grammar/literals.proto":                                           "cannot use `<...>` for message expression here",
 	"upstream/protocompile/parser/def/2024.proto":                      "unexpected `export` modifier on message field",
