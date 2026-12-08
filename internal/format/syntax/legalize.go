@@ -120,6 +120,14 @@ func (p *parser) legalize() {
 	}
 }
 
+// rejectCompactOptions reports compact options on a declaration that takes
+// none.
+func (p *parser) rejectCompactOptions(h *Header) {
+	if h.Options != nil {
+		p.errorAt(h.Options.Open, "unexpected compact options")
+	}
+}
+
 func (p *parser) legalizeSyntax(idx int, first *int) {
 	f := p.f
 	d := &f.Decls[idx]
@@ -134,9 +142,7 @@ func (p *parser) legalizeSyntax(idx int, first *int) {
 		return
 	}
 	*first = idx
-	if h.Options != nil {
-		p.errorAt(h.Options.Open, "unexpected compact options")
-	}
+	p.rejectCompactOptions(h)
 	expr := h.Value
 	var name string
 	switch {
@@ -285,9 +291,7 @@ func (p *parser) legalizePackage(idx int, first *int) {
 		return
 	}
 	*first = idx
-	if h.Options != nil {
-		p.errorAt(h.Options.Open, "unexpected compact options")
-	}
+	p.rejectCompactOptions(h)
 	if h.Name.IsZero() {
 		p.errorAt(d.Start, "missing path in package declaration")
 	}
@@ -297,9 +301,7 @@ func (p *parser) legalizePackage(idx int, first *int) {
 func (p *parser) legalizeImport(d *Decl) {
 	f := p.f
 	h := d.Header
-	if h.Options != nil {
-		p.errorAt(h.Options.Open, "unexpected compact options")
-	}
+	p.rejectCompactOptions(h)
 	expr := h.Value
 	switch {
 	case expr == nil:
@@ -454,9 +456,7 @@ func (p *parser) legalizeDef(parent noun, inOneof bool, d *Decl) {
 		if d.Body != nil {
 			p.errorAt(d.Body.Open, "unexpected body in option")
 		}
-		if h.Options != nil {
-			p.errorAt(h.Options.Open, "unexpected compact options")
-		}
+		p.rejectCompactOptions(h)
 		p.legalizeOptionEntry(h, start)
 	case DefMethod:
 		p.legalizeMethod(d, start)
@@ -602,9 +602,7 @@ func (p *parser) legalizeTypeDefLike(d *Decl, start int) {
 	if d.Body == nil {
 		p.errorAt(start, "missing body")
 	}
-	if h.Options != nil {
-		p.errorAt(h.Options.Open, "unexpected compact options")
-	}
+	p.rejectCompactOptions(h)
 }
 
 func (p *parser) legalizeFieldLike(d *Decl, start int, inOneof bool) {
@@ -705,7 +703,5 @@ func (p *parser) legalizeMethod(d *Decl, start int) {
 	for _, mod := range h.Prefixes {
 		p.errorAt(mod, "unexpected modifier")
 	}
-	if h.Options != nil {
-		p.errorAt(h.Options.Open, "unexpected compact options")
-	}
+	p.rejectCompactOptions(h)
 }
