@@ -56,16 +56,13 @@ func selectFiles(opts Options) ([]selected, error) {
 		seen:     map[string]struct{}{},
 	}
 	if opts.Path == "" {
-		w.skip = func(walkPath string, dir bool) bool {
+		w.skipDir = func(walkPath string) bool {
 			if slices.ContainsFunc(inside, func(target string) bool {
 				return containsPath(walkPath, target) || containsPath(target, walkPath)
 			}) {
 				return false
 			}
-			if dir {
-				return workspace.SkipDirectory(abs, walkPath)
-			}
-			return strings.HasPrefix(filepath.Base(walkPath), ".")
+			return workspace.SkipDirectory(abs, walkPath)
 		}
 	}
 	var files []selected
@@ -206,9 +203,10 @@ func containsPath(dir, p string) bool {
 type walker struct {
 	root     string
 	symlinks bool
-	// skip, when set, reports whether a directory or file reached at
-	// walkPath is left out (deviation 1).
-	skip func(walkPath string, dir bool) bool
+	// skipDir, when set, reports whether the directory reached at walkPath
+	// is left out (deviation 1). Files are never skipped: buf formats
+	// hidden files too.
+	skipDir func(walkPath string) bool
 	// seen holds resolved paths already visited.
 	seen map[string]struct{}
 }
@@ -246,12 +244,9 @@ func (w *walker) visit(walkPath, resolved string, viaLink bool, info fs.FileInfo
 		if !info.Mode().IsRegular() || filepath.Ext(walkPath) != ".proto" {
 			return nil
 		}
-		if w.skip != nil && w.skip(walkPath, false) {
-			return nil
-		}
 		return visit(walkPath)
 	}
-	if walkPath != w.root && w.skip != nil && w.skip(walkPath, true) {
+	if walkPath != w.root && w.skipDir != nil && w.skipDir(walkPath) {
 		return nil
 	}
 	dir, err := os.Open(resolved)

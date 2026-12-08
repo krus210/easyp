@@ -33,6 +33,10 @@ func writeFormatWorkspace(t *testing.T, dir string) {
 		"deep/x/y/z.proto":   "empty.proto",
 		"deep/x/y/zz.proto":  "message.proto",
 		"deep/not-proto.txt": "message.proto",
+		// Hidden files are formatted, like buf; only hidden directories
+		// are skipped without a path (deviation 1).
+		".hidden.proto":   "enum.proto",
+		"deep/.dot.proto": "service.proto",
 	}
 	for rel, name := range files {
 		content, err := os.ReadFile(filepath.Join(formatCorpus, name))
