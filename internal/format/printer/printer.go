@@ -213,6 +213,9 @@ func (p *printer) emitCommaTrivia(sep int) {
 func (p *printer) flushSlotComments() {
 	newlines := 0
 	for _, it := range p.pending {
+		if it.unrec {
+			continue
+		}
 		if !it.isSpace() {
 			break
 		}
@@ -360,7 +363,7 @@ func (p *printer) scopeHasAttachedComments(open int) bool {
 // comments of a close bracket inside the scope's indentation.
 func (p *printer) emitCloseComments(comments []item, blankBeforeClose bool) {
 	for _, it := range p.pending {
-		if it.isSpace() {
+		if it.isSpace() || it.unrec {
 			continue
 		}
 		p.w.newline(1)
@@ -378,6 +381,9 @@ func (p *printer) emitCloseComments(comments []item, blankBeforeClose bool) {
 			if it.isNewline() {
 				newlineRun++
 			}
+			continue
+		}
+		if it.unrec {
 			continue
 		}
 		if newlineRun >= 2 {

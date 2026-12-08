@@ -1207,7 +1207,9 @@ func (f *File) makePath(start, end int) Path {
 			continue
 		}
 		pc := PathComponent{Sep: sep, Name: tok, Close: -1}
-		if f.isParens(tok) {
+		if f.isParens(tok) || f.isBrackets(tok) || f.isBraces(tok) {
+			// Like PathComponent.AsExtension, any fused bracket is an
+			// extension component; only parentheses are legal there.
 			pc.Close = int(f.match[tok])
 			inner := f.makeChildrenPath(tok)
 			pc.Ext = &inner

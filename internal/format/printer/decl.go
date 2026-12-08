@@ -296,7 +296,7 @@ func (p *printer) printCompactOptions(co *syntax.CompactOptions) {
 // splitAfterFirstComment splits items just after the first comment.
 func splitAfterFirstComment(items []item) (head, tail []item) {
 	for i, it := range items {
-		if !it.isSpace() {
+		if !it.isSpace() && !it.unrec {
 			return items[:i+1], items[i+1:]
 		}
 	}

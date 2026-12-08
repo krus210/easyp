@@ -109,16 +109,9 @@ func TestTokenBoundariesMatchOracle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var got []oracle.Span
-			for i := range f.Len() {
-				if start, end := f.Span(i); end > start {
-					got = append(got, oracle.Span{Start: start, End: end})
-				}
-			}
-			for i := range max(len(got), len(res.Tokens)) {
-				if i >= len(got) || i >= len(res.Tokens) || got[i] != res.Tokens[i] {
-					t.Fatalf("token %d: easyp %s, oracle %s", i, span(tc.src, got, i), span(tc.src, res.Tokens, i))
-				}
+			got := spans(f)
+			if i := firstDiff(got, res.Tokens); i >= 0 {
+				t.Fatalf("token %d: easyp %s, oracle %s", i, span(tc.src, got, i), span(tc.src, res.Tokens, i))
 			}
 		})
 	}
@@ -138,8 +131,6 @@ func span(src []byte, spans []oracle.Span, i int) string {
 // position is not observable. The protocompile message is kept as the
 // reason. An input that starts agreeing must be removed from the list.
 var unportedFirstErrors = map[string]string{
-	"grammar/angle_semicolons.proto":                                   "cannot use `<...>` for message expression here",
-	"grammar/literals.proto":                                           "cannot use `<...>` for message expression here",
 	"upstream/protocompile/parser/def/2024.proto":                      "unexpected `export` modifier on message field",
 	"upstream/protocompile/parser/expr.proto":                          "unexpected range expression in option setting value",
 	"upstream/protocompile/parser/field/any-tag.proto":                 "unexpected range expression in message field tag",
@@ -149,12 +140,8 @@ var unportedFirstErrors = map[string]string{
 	"upstream/protocompile/parser/field/modifiers/proto3.proto":        "unexpected `required`",
 	"upstream/protocompile/parser/field/ok.proto":                      "unexpected `required`",
 	"upstream/protocompile/parser/field/options.proto":                 "compact options cannot be empty",
-	"upstream/protocompile/parser/lists.proto":                         "unexpected array expression in option setting value",
 	"upstream/protocompile/parser/method/bad_type.proto":               "unexpected `optional` modifier in method signature",
-	"upstream/protocompile/parser/option/bad_path.proto":               "missing option setting path",
 	"upstream/protocompile/parser/option/cel_literals.proto":           "invalid digit in decimal integer literal",
-	"upstream/protocompile/parser/option/exotic_base.proto":            "unsupported base for integer literal",
-	"upstream/protocompile/parser/option/thousands.proto":              "integer literal contains underscores",
 	"upstream/protocompile/parser/option/values.proto":                 "unexpected range expression in option setting value",
 	"upstream/protocompile/parser/range/escapes.proto":                 "reserved message field name is not a valid identifier",
 	"upstream/protocompile/parser/range/extension_names.proto":         "unexpected string literal in extension range",
@@ -234,5 +221,27 @@ func TestCorruptDecisionMatchesOracle(t *testing.T) {
 				t.Fatalf("first error: easyp %d:%d %s, oracle %d:%d %s", got.Line, got.Column, got.Message, want.Line, want.Column, want.Message)
 			}
 		})
+	}
+}
+
+// TestParseReportsPanic checks that a panic protocompile recovers from is
+// reported: the parse stops there, so the result is no reference. The
+// pinned protocompile panics while diagnosing the unexpected end of file
+// after an identifier followed by U+05F4.
+func TestParseReportsPanic(t *testing.T) {
+	t.Parallel()
+	res, err := oracle.Parse("f.proto", []byte("A״"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Panic == "" {
+		t.Fatal("protocompile panics on this input; the oracle must report it")
+	}
+	res, err = oracle.Parse("f.proto", []byte("syntax = \"proto3\";\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Panic != "" {
+		t.Fatalf("unexpected panic: %s", res.Panic)
 	}
 }

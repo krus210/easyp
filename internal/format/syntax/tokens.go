@@ -3,6 +3,7 @@ package syntax
 import (
 	"bytes"
 	"slices"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -408,33 +409,122 @@ func (t *tokenizer) number(start uint32, rawKind lexer.Kind, rawEnd uint32) uint
 	kind := lexer.KindInt
 	if (rawKind == lexer.KindInt || rawKind == lexer.KindFloat) && rawEnd == end {
 		kind = rawKind
-	} else if at, ok := badDigit(src[start:end]); ok {
-		t.errorAt(start+at, "invalid number literal")
+	} else {
+		t.errorAt(start+numberErrorOffset(src[start:end]), "invalid number literal")
 	}
 	t.out.Push(kind, start, end-start)
 	return end
 }
 
-// badDigit returns the offset of the first character that makes a malformed
-// number invalid, where protocompile reports it.
-func badDigit(text []byte) (uint32, bool) {
-	digits := text
-	var prefix int
-	valid := isDigit
-	switch {
-	case len(text) >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'):
-		prefix, valid = 2, isHex
-	case len(text) >= 2 && text[0] == '0' && !bytes.ContainsAny(text, ".eE"):
-		prefix, valid = 1, func(c byte) bool { return c >= '0' && c <= '7' }
-	case bytes.ContainsAny(text, ".eE"):
-		return 0, true
-	}
-	for i := prefix; i < len(digits); i++ {
-		if !valid(digits[i]) {
-			return uint32(i), true
+// numberErrorOffset returns where protocompile reports a malformed number:
+// the position errtoken.InvalidNumber diagnoses (an extra decimal point, a
+// fractional exponent or the first invalid digit of the mantissa, then of
+// the exponent), with the prefix, exponent and suffix split as the lexer's
+// lexNumber does with buf's options (old-style octal, `u` suffix).
+func numberErrorOffset(text []byte) uint32 {
+	s := string(text)
+	prefix, base := 0, byte(10)
+	if len(s) >= 2 {
+		switch s[:2] {
+		case "0b", "0B":
+			prefix, base = 2, 2
+		case "0o", "0O":
+			prefix, base = 2, 8
+		case "0x", "0X":
+			prefix, base = 2, 16
 		}
 	}
-	return 0, true
+	digits := s[prefix:]
+	if prefix == 0 && len(s) >= 2 && s[0] == '0' && treatAsOctal(s) {
+		// A legacy octal keeps its leading zero among the digits.
+		prefix, base = 1, 8
+	}
+
+	expIdx := -1
+	if strings.ContainsAny(digits, ".EePp") {
+		if expIdx = strings.IndexAny(digits, "pP"); expIdx == -1 {
+			expIdx = strings.IndexAny(digits, "eE")
+		}
+	}
+	haystack, suffixBase := digits, base
+	if expIdx != -1 {
+		haystack, suffixBase = haystack[expIdx+1:], 10
+	}
+	suffix := ""
+	if i := strings.IndexFunc(haystack, func(r rune) bool {
+		return !strings.ContainsRune("_.+-", r) && !isDigitOf(r, suffixBase)
+	}); i != -1 && (haystack[i:] == "u" || haystack[i:] == "U") {
+		suffix = haystack[i:]
+		digits = digits[:len(digits)-len(suffix)]
+	}
+	exp := 0
+	if expIdx != -1 {
+		exp = len(digits) - expIdx - len(suffix)
+	}
+
+	mantStart := prefix
+	mant := s[mantStart : len(s)-len(suffix)-exp]
+	if first := strings.IndexByte(mant, '.'); first != -1 {
+		if second := strings.IndexByte(mant[first+1:], '.'); second != -1 {
+			return uint32(mantStart + first + 1 + second)
+		}
+	}
+	expStart, expText := 0, ""
+	if exp != 0 {
+		end := len(s) - len(suffix)
+		expStart = end - exp + 1
+		expText = s[expStart:end]
+	}
+	if first := strings.IndexByte(expText, '.'); first != -1 {
+		if first < len(expText)-1 {
+			first++
+		}
+		return uint32(expStart + first)
+	}
+	if i, ok := firstBadDigit(mant, base); ok {
+		return uint32(mantStart + i)
+	}
+	if i, ok := firstBadDigit(expText, base); ok {
+		return uint32(expStart + i)
+	}
+	return 0
+}
+
+// treatAsOctal is protocompile's `^[0-9a-dfA-DF_]+$`: a literal with a
+// leading zero is octal unless it looks like a float.
+func treatAsOctal(s string) bool {
+	for _, c := range []byte(s) {
+		if !isDigit(c) && (c < 'a' || c > 'd') && (c < 'A' || c > 'D') && c != 'f' && c != 'F' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
+func firstBadDigit(digits string, base byte) (int, bool) {
+	for i, r := range digits {
+		if !strings.ContainsRune("_-+.", r) && !isDigitOf(r, base) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// isDigitOf is protocompile's unicodex.Digit: an ASCII digit or letter
+// whose value is below base.
+func isDigitOf(r rune, base byte) bool {
+	var v rune
+	switch {
+	case r >= '0' && r <= '9':
+		v = r - '0'
+	case r >= 'a' && r <= 'z':
+		v = r - 'a' + 10
+	case r >= 'A' && r <= 'Z':
+		v = r - 'A' + 10
+	default:
+		return false
+	}
+	return v < rune(base)
 }
 
 // isXIDStart and isXIDContinue port protocompile's internal/ext/unicodex.

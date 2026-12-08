@@ -451,8 +451,30 @@ func (p *parser) legalizeDef(parent noun, inOneof bool, d *Decl) {
 		if h.Options != nil {
 			p.errorAt(h.Options.Open, "unexpected compact options")
 		}
+		p.legalizeOptionEntry(h, start)
 	case DefMethod:
 		p.legalizeMethod(d, start)
+	}
+}
+
+// legalizeOptionEntry ports protocompile's legalizeOptionEntry for option
+// declarations. Of legalizeValue only the checks on the top-level value are
+// ported (an array, a `<...>` message literal); nested values and literals
+// are not checked.
+func (p *parser) legalizeOptionEntry(h *Header, start int) {
+	f := p.f
+	if h.Name.IsZero() {
+		p.errorAt(start, "missing option setting path")
+		return
+	}
+	p.legalizePath(h.Name, pathOptions{allowExts: true})
+	switch v := h.Value; {
+	case v == nil:
+		p.errorAt(start, "missing option setting value")
+	case v.Kind == ExprArray:
+		p.errorAt(v.Tok, "unexpected array expression in option setting value")
+	case v.Kind == ExprDict && f.Is(v.Tok, "<"):
+		p.errorAt(v.Tok, "cannot use `<...>` for message expression here")
 	}
 }
 
