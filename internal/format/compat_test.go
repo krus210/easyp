@@ -2,7 +2,9 @@ package format_test
 
 import (
 	"bytes"
+	"errors"
 	"flag"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -46,10 +48,26 @@ var dropsComments = map[string][]string{
 	"upstream/buf/proto2/option/v1/option_message_field.proto": {"Leadingcommenton','"},
 }
 
+// corpusCase is one input and what the pinned buf makes of it: the
+// formatted output in golden when buf formats it, or buf's stderr in stderr
+// when buf rejects it. Exactly one of the two files exists.
 type corpusCase struct {
 	name   string
 	input  string
 	golden string
+	stderr string
+}
+
+// expected returns the pinned buf's output for the case, or its stderr when
+// buf rejects the input.
+func (tc corpusCase) expected(t *testing.T) (golden []byte, stderr string) {
+	t.Helper()
+	if data, err := os.ReadFile(tc.stderr); err == nil {
+		return nil, string(data)
+	}
+	golden, err := os.ReadFile(tc.golden)
+	require.NoError(t, err, "expected output is missing; regenerate with go test ./internal/format -run TestCorpusMatchesReference -update")
+	return golden, ""
 }
 
 func corpus(t *testing.T) []corpusCase {
@@ -70,6 +88,7 @@ func corpus(t *testing.T) []corpusCase {
 			name:   filepath.ToSlash(name),
 			input:  path,
 			golden: strings.TrimSuffix(path, ".proto") + ".golden",
+			stderr: strings.TrimSuffix(path, ".proto") + ".stderr",
 		})
 		return nil
 	})
@@ -90,19 +109,39 @@ func TestCorpusMatchesReference(t *testing.T) {
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
 			want, err := cmd.Output()
-			require.NoError(t, err, stderr.String())
+			var exitErr *exec.ExitError
+			rejected := errors.As(err, &exitErr)
+			if !rejected {
+				require.NoError(t, err, stderr.String())
+			}
 
 			if *update {
-				require.NoError(t, os.WriteFile(tc.golden, want, 0o644))
+				keep, drop, content := tc.golden, tc.stderr, want
+				if rejected {
+					keep, drop, content = tc.stderr, tc.golden, stderr.Bytes()
+				}
+				require.NoError(t, os.WriteFile(keep, content, 0o644))
+				if err := os.Remove(drop); !errors.Is(err, fs.ErrNotExist) {
+					require.NoError(t, err, "remove stale expected file")
+				}
 				return
 			}
-			got, err := os.ReadFile(tc.golden)
-			require.NoError(t, err, "expected output is missing; regenerate with go test ./internal/format -run TestCorpusMatchesReference -update")
-			assert.Equal(t, string(want), string(got), "expected output differs from the pinned buf; regenerate it, never edit it by hand")
+			golden, gotStderr := tc.expected(t)
+			if rejected {
+				assert.Equal(t, stderr.String(), gotStderr, "expected stderr differs from the pinned buf; regenerate it, never edit it by hand")
+				return
+			}
+			assert.Empty(t, gotStderr, "the pinned buf formats this input; regenerate the expected output")
+			assert.Equal(t, string(want), string(golden), "expected output differs from the pinned buf; regenerate it, never edit it by hand")
 		})
 	}
 }
 
+// TestCorpusFormatsLikeReference checks every corpus case against what the
+// pinned buf did with it. A rejected input fails with buf's position of the
+// first error (deviation 3). A formatted input is printed exactly like buf,
+// unless buf's output loses an identifier, keyword, number or string of the
+// input, in which case EasyP fails instead (deviation 2).
 func TestCorpusFormatsLikeReference(t *testing.T) {
 	t.Parallel()
 
@@ -111,13 +150,28 @@ func TestCorpusFormatsLikeReference(t *testing.T) {
 			t.Parallel()
 			input, err := os.ReadFile(tc.input)
 			require.NoError(t, err)
-			want, err := os.ReadFile(tc.golden)
-			require.NoError(t, err)
+			want, bufStderr := tc.expected(t)
 
 			got, err := format.Source(input)
+			if bufStderr != "" {
+				var synErr *syntax.Error
+				require.ErrorAs(t, err, &synErr, "buf rejects this input")
+				assert.Equal(t, firstErrorPosition(t, bufStderr), fmt.Sprintf("%d:%d", synErr.Line, synErr.Column))
+				return
+			}
+			if lost := syntax.FirstLost(input, want); lost != nil {
+				var synErr *syntax.Error
+				require.ErrorAs(t, err, &synErr, "buf drops %s here; formatting must fail", lost.Message)
+				return
+			}
 			require.NoError(t, err)
 			assert.Equal(t, string(want), string(got))
 
+			if parsed, err := syntax.Parse(input); err == nil && len(parsed.Errors()) > 0 {
+				// What buf prints for a broken input may be broken again
+				// and format differently a second time.
+				return
+			}
 			again, err := format.Source(got)
 			require.NoError(t, err)
 			if reason, ok := notIdempotent[tc.name]; ok {
@@ -127,6 +181,18 @@ func TestCorpusFormatsLikeReference(t *testing.T) {
 			assert.Equal(t, string(got), string(again), "formatting is not idempotent")
 		})
 	}
+}
+
+// firstErrorPosition returns "line:column" of the first diagnostic buf
+// printed: the line "Failure: <path>:<line>:<column>:<message>".
+func firstErrorPosition(t *testing.T, stderr string) string {
+	t.Helper()
+	first, _, _ := strings.Cut(stderr, "\n")
+	rest, ok := strings.CutPrefix(first, "Failure: ")
+	require.True(t, ok, "unexpected buf stderr: %s", stderr)
+	parts := strings.SplitN(rest, ":", 4)
+	require.Len(t, parts, 4, "unexpected buf stderr: %s", stderr)
+	return parts[1] + ":" + parts[2]
 }
 
 // TestCorpusKeepsComments checks that formatting loses no comment text: the
@@ -142,7 +208,9 @@ func TestCorpusKeepsComments(t *testing.T) {
 			require.NoError(t, err)
 
 			got, err := format.Source(input)
-			require.NoError(t, err)
+			if err != nil {
+				t.Skip("EasyP does not format this input")
+			}
 			want := slices.DeleteFunc(commentTexts(t, input), func(text string) bool {
 				return slices.Contains(dropsComments[tc.name], text)
 			})
@@ -174,6 +242,11 @@ func TestCorpusKeepsSchema(t *testing.T) {
 				return nil, err
 			}
 			return result.DescriptorSet(), nil
+		}
+		if parsed, err := syntax.Parse(input); err != nil || len(parsed.Errors()) > 0 {
+			// Broken inputs have no schema to keep (and some make the
+			// easyprotoc v0.2.0 parser panic).
+			continue
 		}
 		want, err := compile(input)
 		if err != nil {
