@@ -108,6 +108,12 @@ tasks:
     cmds:
       - sh scripts/check-oracle-coverage.sh {{.CLI_ARGS}}
 
+  format:fuzz:
+    desc: Fuzz easyp format against the protocompile oracle (FUZZTIME=30s by default)
+    dir: internal/format/oracle
+    cmds:
+      - go test -run '^$' -fuzz '^FuzzFormatAgainstOracle$' -fuzztime {{.FUZZTIME | default "30s" | shellQuote}} .
+
   test:
     desc: Run Go tests with race detection and coverage
     preconditions:
