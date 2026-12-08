@@ -1,122 +1,203 @@
 package format
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
-	"slices"
-	"strings"
-
-	"github.com/easyp-tech/easyp/internal/sourceview"
-	"github.com/easyp-tech/easyp/internal/workspace"
 )
 
 // Options configures Run.
 type Options struct {
-	// Root is the directory selected when Path is empty, normally the
+	// Root is the directory relative paths are resolved against, normally the
 	// working directory.
 	Root string
-	// Path is an explicit file or directory. Empty selects Root and skips
-	// easyp_vendor, node_modules, hidden directories and nested Git
-	// repositories (deviation 1 from buf); an explicit path is formatted
-	// exactly as buf would, without skipping.
+	// Path is an explicit .proto file or directory. Empty selects Root and
+	// skips easyp_vendor, node_modules, hidden directories and nested Git
+	// repositories (deviation 1 from buf) unless Paths names them; an
+	// explicit path is formatted exactly as buf would, without skipping.
 	Path string
+	// Paths limits a directory input to these files or directories.
+	Paths []string
+	// ExcludePaths removes these files or directories from a directory input.
+	ExcludePaths []string
+	// DisableSymlinks stops following symlinks while selecting files.
+	DisableSymlinks bool
+	// Write rewrites changed files in place.
+	Write bool
+	// Output is "" or "-" for Stdout, a path with the .proto extension for a
+	// single file receiving every formatted file, or a directory receiving
+	// each formatted file at its path relative to the input.
+	Output string
+	// ExitCode makes Run return ErrUnformatted after writing its results if
+	// any selected file was not already formatted.
+	ExitCode bool
+	// StdinFilepath, when set, formats a single file read from Stdin and
+	// prints it to Stdout; the path is only used in messages.
+	StdinFilepath string
+	Stdin         io.Reader
 	// Stdout receives the formatted files concatenated in path order.
 	Stdout io.Writer
 }
 
-// Run formats the selected files and prints them to Stdout. Nothing is printed
-// unless every file formats.
+// ErrUnformatted reports, with Options.ExitCode, that some selected file was
+// not already formatted. The results are written before it is returned.
+var ErrUnformatted = errors.New("files are not formatted")
+
+// Failure is an error whose message buf prints as "Failure: <message>".
+type Failure struct {
+	Message string
+}
+
+// Error implements error.
+func (f *Failure) Error() string {
+	return f.Message
+}
+
+func failuref(format string, args ...any) error {
+	return &Failure{Message: fmt.Sprintf(format, args...)}
+}
+
+// Run formats the selected files and writes them where Options says. Nothing
+// is written unless every file formats.
 func Run(opts Options) error {
-	files, err := selectFiles(opts.Root, opts.Path)
+	if opts.StdinFilepath != "" {
+		return runStdin(opts)
+	}
+	if opts.Write && !isStdout(opts.Output) {
+		return failuref("cannot use --output when using --write")
+	}
+	files, err := selectFiles(opts)
 	if err != nil {
 		return fmt.Errorf("selectFiles: %w", err)
 	}
-	var out []byte
-	for _, file := range files {
+	formatted := make([][]byte, len(files))
+	var changed []int
+	for i, file := range files {
 		src, err := os.ReadFile(file.path)
 		if err != nil {
 			return fmt.Errorf("ReadFile: %w", err)
 		}
-		formatted, err := Source(src)
+		formatted[i], err = Source(src)
 		if err != nil {
 			return fmt.Errorf("%s: %w", file.display, err)
 		}
-		out = append(out, formatted...)
+		if !bytes.Equal(src, formatted[i]) {
+			changed = append(changed, i)
+		}
 	}
-	if _, err := opts.Stdout.Write(out); err != nil {
+
+	switch {
+	case opts.Write:
+		for _, i := range changed {
+			if err := writeFile(files[i].path, formatted[i]); err != nil {
+				return fmt.Errorf("writeFile: %w", err)
+			}
+		}
+	case isStdout(opts.Output):
+		if _, err := opts.Stdout.Write(bytes.Join(formatted, nil)); err != nil {
+			return fmt.Errorf("Write: %w", err)
+		}
+	case filepath.Ext(opts.Output) == ".proto":
+		if err := writeFile(resolve(opts.Root, opts.Output), bytes.Join(formatted, nil)); err != nil {
+			return fmt.Errorf("writeFile: %w", err)
+		}
+	default:
+		if err := writeDir(opts.Root, opts.Output, files, formatted); err != nil {
+			return fmt.Errorf("writeDir: %w", err)
+		}
+	}
+	if opts.ExitCode && len(changed) > 0 {
+		return ErrUnformatted
+	}
+	return nil
+}
+
+func runStdin(opts Options) error {
+	switch {
+	case opts.Path != "":
+		return failuref("cannot specify an input when using --stdin-filepath")
+	case opts.Write:
+		return failuref("cannot use --write when using --stdin-filepath")
+	case !isStdout(opts.Output):
+		return failuref("cannot use --output when using --stdin-filepath")
+	case len(opts.Paths) > 0:
+		return failuref("cannot use --path when using --stdin-filepath")
+	case len(opts.ExcludePaths) > 0:
+		return failuref("cannot use --exclude-path when using --stdin-filepath")
+	}
+	if path.Ext(filepath.ToSlash(opts.StdinFilepath)) != ".proto" {
+		return failuref("--stdin-filepath must be a path to a .proto file")
+	}
+	src, err := io.ReadAll(opts.Stdin)
+	if err != nil {
+		return fmt.Errorf("ReadAll: %w", err)
+	}
+	formatted, err := Source(src)
+	if err != nil {
+		return fmt.Errorf("%s: %w", opts.StdinFilepath, err)
+	}
+	if _, err := opts.Stdout.Write(formatted); err != nil {
+		return fmt.Errorf("Write: %w", err)
+	}
+	if opts.ExitCode && !bytes.Equal(src, formatted) {
+		return ErrUnformatted
+	}
+	return nil
+}
+
+func isStdout(output string) bool {
+	return output == "" || output == "-"
+}
+
+func resolve(root, p string) string {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(root, p)
+}
+
+// writeFile replaces the content of path like buf: existing files keep their
+// permissions, new files get 0644.
+func writeFile(path string, content []byte) (err error) {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return fmt.Errorf("OpenFile: %w", err)
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("Close: %w", closeErr)
+		}
+	}()
+	if _, err := file.Write(content); err != nil {
 		return fmt.Errorf("Write: %w", err)
 	}
 	return nil
 }
 
-type selected struct {
-	path    string
-	display string
-	// key orders files like buf: by slash-separated path relative to the
-	// selected directory, compared byte by byte.
-	key string
-}
-
-func selectFiles(root, path string) ([]selected, error) {
-	var files []selected
-	add := func(dir, display, path string) error {
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return fmt.Errorf("Rel: %w", err)
-		}
-		files = append(files, selected{path: path, display: filepath.Join(display, rel), key: filepath.ToSlash(rel)})
-		return nil
+// writeDir writes every formatted file below the output directory at its path
+// relative to the input, creating the directory like buf.
+func writeDir(root, output string, files []selected, formatted [][]byte) error {
+	dir := resolve(root, output)
+	info, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("Stat: %w", err)
+	case !info.IsDir():
+		return failuref("%s: not a directory", output)
 	}
-
-	if path == "" {
-		err := workspace.Walk(root, func(p string, entry fs.DirEntry, walkErr error) error {
-			// A directory alias into a nested repository is skipped like the
-			// nested repository itself.
-			if errors.Is(walkErr, sourceview.ErrNestedRepository) {
-				return nil
-			}
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() || filepath.Ext(p) != ".proto" {
-				return nil
-			}
-			return add(root, "", p)
-		})
-		if err != nil {
-			return nil, fmt.Errorf("Walk: %w", err)
+	for i, file := range files {
+		target := filepath.Join(dir, filepath.FromSlash(file.rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return fmt.Errorf("MkdirAll: %w", err)
 		}
-	} else {
-		abs := path
-		if !filepath.IsAbs(abs) {
-			abs = filepath.Join(root, path)
-		}
-		info, err := os.Stat(abs)
-		if err != nil {
-			return nil, fmt.Errorf("Stat: %w", err)
-		}
-		if !info.IsDir() {
-			return []selected{{path: abs, display: path, key: filepath.ToSlash(path)}}, nil
-		}
-		err = filepath.WalkDir(abs, func(p string, entry fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if entry.IsDir() || filepath.Ext(p) != ".proto" {
-				return nil
-			}
-			return add(abs, path, p)
-		})
-		if err != nil {
-			return nil, fmt.Errorf("WalkDir: %w", err)
+		if err := writeFile(target, formatted[i]); err != nil {
+			return fmt.Errorf("writeFile: %w", err)
 		}
 	}
-	slices.SortFunc(files, func(a, b selected) int {
-		return strings.Compare(a.key, b.key)
-	})
-	return files, nil
+	return nil
 }
