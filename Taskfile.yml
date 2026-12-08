@@ -103,6 +103,11 @@ tasks:
     cmds:
       - go test -count=1 ./...
 
+  format:oracle:coverage:
+    desc: Report the protocompile coverage of the format corpus and fail if it is below the baseline (-- -update records it)
+    cmds:
+      - sh scripts/check-oracle-coverage.sh {{.CLI_ARGS}}
+
   test:
     desc: Run Go tests with race detection and coverage
     preconditions:

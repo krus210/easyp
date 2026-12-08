@@ -132,6 +132,11 @@ jobs:
         working-directory: internal/format/oracle
         run: go test -count=1 ./...
 
+      # Fails when the corpus exercises less of the protocompile lexer,
+      # parser and printer than the recorded baseline.
+      - name: Report oracle coverage
+        run: sh scripts/check-oracle-coverage.sh
+
   macos:
     runs-on: macos-latest
     timeout-minutes: 30
