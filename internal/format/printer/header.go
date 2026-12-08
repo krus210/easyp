@@ -96,8 +96,14 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 		name[0] = '1'
 	}
 	tight := true
-	for i := start + 1; i < end; i++ {
-		if f.IsComment(i) || len(f.Gap(i)) > 0 {
+	for i := start; i < end; i++ {
+		if i > start && (f.IsComment(i) || len(f.Gap(i)) > 0) {
+			tight = false
+			break
+		}
+		// Parentheses that are empty or left unclosed do not tightly
+		// wrap an extension name, so the name is not canonical.
+		if m := f.Match(i); f.Is(i, "(") && m >= 0 && (m == i+1 || len(f.Text(m)) == 0) {
 			tight = false
 			break
 		}
