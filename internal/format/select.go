@@ -1,0 +1,297 @@
+package format
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/easyp-tech/easyp/internal/workspace"
+)
+
+type selected struct {
+	// path is the file to read and rewrite, reached through symlinks as
+	// walked.
+	path string
+	// display is the path shown in messages: the input as given joined
+	// with rel.
+	display string
+	// rel is the slash-separated path relative to the input directory. It
+	// orders files like buf (byte-wise) and places them below -o <dir>.
+	rel string
+}
+
+func selectFiles(opts Options) ([]selected, error) {
+	input := opts.Path
+	if input == "" {
+		input = "."
+	}
+	abs := resolve(opts.Root, input)
+	if filepath.Ext(input) == ".proto" {
+		return selectProtoFile(opts, input, abs)
+	}
+
+	targets := resolveAll(opts.Root, opts.Paths)
+	excludes := resolveAll(opts.Root, opts.ExcludePaths)
+	if err := validateTargeting(opts.Root, abs, targets, excludes); err != nil {
+		return nil, err
+	}
+	var inside []string
+	for _, target := range targets {
+		if containsPath(abs, target) {
+			inside = append(inside, target)
+		}
+	}
+	if len(targets) > 0 && len(inside) == 0 {
+		return nil, failuref("no .proto files were targeted. This can occur if no .proto files are found in your input, " +
+			"--path points to files that do not exist, or --exclude-path excludes all files.")
+	}
+
+	w := walker{
+		root:     abs,
+		symlinks: !opts.DisableSymlinks,
+		seen:     map[string]struct{}{},
+	}
+	if opts.Path == "" {
+		w.skip = func(walkPath string, dir bool) bool {
+			if slices.ContainsFunc(inside, func(target string) bool {
+				return containsPath(walkPath, target) || containsPath(target, walkPath)
+			}) {
+				return false
+			}
+			if dir {
+				return workspace.SkipDirectory(abs, walkPath)
+			}
+			return strings.HasPrefix(filepath.Base(walkPath), ".")
+		}
+	}
+	var files []selected
+	err := w.walk(func(walkPath string) error {
+		rel, err := filepath.Rel(abs, walkPath)
+		if err != nil {
+			return fmt.Errorf("Rel: %w", err)
+		}
+		display := rel
+		if opts.Path != "" {
+			display = filepath.Join(opts.Path, rel)
+		}
+		files = append(files, selected{path: walkPath, display: display, rel: filepath.ToSlash(rel)})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("walk: %w", err)
+	}
+	if len(files) == 0 {
+		return nil, failuref(`Module "path: "%s"" had no .proto files`, modulePath(input))
+	}
+	files = slices.DeleteFunc(files, func(file selected) bool {
+		if len(inside) > 0 && !slices.ContainsFunc(inside, func(target string) bool {
+			return containsPath(target, file.path)
+		}) {
+			return true
+		}
+		return slices.ContainsFunc(excludes, func(exclude string) bool {
+			return containsPath(exclude, file.path)
+		})
+	})
+	slices.SortFunc(files, func(a, b selected) int {
+		return strings.Compare(a.rel, b.rel)
+	})
+	return files, nil
+}
+
+// selectProtoFile selects a single .proto file input. A missing file selects
+// nothing, as in buf.
+func selectProtoFile(opts Options, input, abs string) ([]selected, error) {
+	if len(opts.Paths) > 0 {
+		return nil, failuref("--path is not valid for use with .proto file references")
+	}
+	if len(opts.ExcludePaths) > 0 {
+		return nil, failuref("--exclude-path is not valid for use with .proto file references")
+	}
+	info, err := os.Lstat(abs)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("Lstat: %w", err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		if opts.DisableSymlinks {
+			return nil, nil
+		}
+		if info, err = os.Stat(abs); err != nil {
+			return nil, fmt.Errorf("Stat: %w", err)
+		}
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil
+	}
+	return []selected{{path: abs, display: input, rel: filepath.Base(abs)}}, nil
+}
+
+// validateTargeting rejects --path and --exclude-path combinations like buf.
+func validateTargeting(root, input string, targets, excludes []string) error {
+	for _, target := range targets {
+		if target == input {
+			return failuref("given input is equal to a value of --path, this has no effect and is disallowed")
+		}
+		for _, exclude := range excludes {
+			if target == exclude {
+				return failuref(`cannot set the same path for both --path and --exclude-path: "%s"`, shown(root, target))
+			}
+			if containsPath(exclude, target) {
+				return failuref(`excluded path "%s" contains targeted path "%s", which means all paths in "%s" will be excluded`,
+					shown(root, exclude), shown(root, target), shown(root, target))
+			}
+		}
+	}
+	for _, exclude := range excludes {
+		if exclude == input {
+			return failuref(`given input "%s" is equal to a value of --exclude-path "%s", this would exclude everything`,
+				shown(root, input), shown(root, exclude))
+		}
+	}
+	return nil
+}
+
+func resolveAll(root string, paths []string) []string {
+	resolved := make([]string, len(paths))
+	for i, p := range paths {
+		resolved[i] = resolve(root, p)
+	}
+	return resolved
+}
+
+// shown prints an absolute path relative to root when it lies inside it.
+func shown(root, p string) string {
+	if rel, err := filepath.Rel(root, p); err == nil && isLocal(rel) {
+		return rel
+	}
+	return p
+}
+
+// modulePath is buf's name for a directory input in "had no .proto files":
+// the cleaned relative input, or "." for absolute inputs and inputs outside
+// the working directory.
+func modulePath(input string) string {
+	if filepath.IsAbs(input) {
+		return "."
+	}
+	cleaned := filepath.Clean(input)
+	if !isLocal(cleaned) {
+		return "."
+	}
+	return filepath.ToSlash(cleaned)
+}
+
+func isLocal(rel string) bool {
+	return rel == "." || filepath.IsLocal(rel)
+}
+
+// containsPath reports whether p equals dir or lies below it. Both are clean
+// absolute paths.
+func containsPath(dir, p string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && isLocal(rel)
+}
+
+// walker visits .proto files below root in buf's order and with buf's
+// symlink handling (xfilepath.Walk in buf.build/go/standard): directories are
+// read in sorted order; with symlinks, a link is followed unless its target
+// was already visited, while real paths are always visited.
+type walker struct {
+	root     string
+	symlinks bool
+	// skip, when set, reports whether a directory or file reached at
+	// walkPath is left out (deviation 1).
+	skip func(walkPath string, dir bool) bool
+	// seen holds resolved paths already visited.
+	seen map[string]struct{}
+}
+
+func (w *walker) walk(visit func(walkPath string) error) error {
+	info, err := os.Lstat(w.root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("Lstat: %w", err)
+	}
+	resolved := w.root
+	if w.symlinks {
+		// Resolve the root once so that resolved paths below it compare
+		// equal to filepath.EvalSymlinks results.
+		if resolved, err = filepath.EvalSymlinks(w.root); err != nil {
+			return fmt.Errorf("EvalSymlinks: %w", err)
+		}
+		if info, err = os.Lstat(resolved); err != nil {
+			return fmt.Errorf("Lstat: %w", err)
+		}
+	}
+	return w.visit(w.root, resolved, false, info, visit)
+}
+
+func (w *walker) visit(walkPath, resolved string, viaLink bool, info fs.FileInfo, visit func(string) error) error {
+	if w.symlinks {
+		if _, ok := w.seen[resolved]; ok && viaLink {
+			return nil
+		}
+		w.seen[resolved] = struct{}{}
+	}
+	if !info.IsDir() {
+		if !info.Mode().IsRegular() || filepath.Ext(walkPath) != ".proto" {
+			return nil
+		}
+		if w.skip != nil && w.skip(walkPath, false) {
+			return nil
+		}
+		return visit(walkPath)
+	}
+	if walkPath != w.root && w.skip != nil && w.skip(walkPath, true) {
+		return nil
+	}
+	dir, err := os.Open(resolved)
+	if err != nil {
+		return fmt.Errorf("Open: %w", err)
+	}
+	names, err := dir.Readdirnames(-1)
+	if closeErr := dir.Close(); err == nil && closeErr != nil {
+		err = closeErr
+	}
+	if err != nil {
+		return fmt.Errorf("Readdirnames: %w", err)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		subWalk := filepath.Join(walkPath, name)
+		subResolved := filepath.Join(resolved, name)
+		subInfo, err := os.Lstat(subResolved)
+		if err != nil {
+			return fmt.Errorf("Lstat: %w", err)
+		}
+		subViaLink := viaLink
+		if subInfo.Mode()&fs.ModeSymlink != 0 && w.symlinks {
+			target, err := filepath.EvalSymlinks(subResolved)
+			if errors.Is(err, os.ErrNotExist) {
+				// A broken symlink is ignored, as in buf.
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("EvalSymlinks: %w", err)
+			}
+			if subInfo, err = os.Lstat(target); err != nil {
+				return fmt.Errorf("Lstat: %w", err)
+			}
+			subResolved = target
+			subViaLink = true
+		}
+		if err := w.visit(subWalk, subResolved, subViaLink, subInfo, visit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
