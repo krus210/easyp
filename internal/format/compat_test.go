@@ -26,6 +26,13 @@ var update = flag.Bool("update", false, "regenerate compat corpus expected outpu
 
 const corpusDir = "testdata/compat"
 
+// notIdempotent lists corpus cases on which the reference buf itself is not
+// idempotent. EasyP prints what buf prints, so formatting these cases twice
+// must change the output too; a case that becomes idempotent is removed here.
+var notIdempotent = map[string]string{
+	"header/options_noncanonical.proto": "buf sorts an option name written with spaces by a key without its parenthesized components, then prints the name canonically, so its own output sorts differently",
+}
+
 type corpusCase struct {
 	name   string
 	input  string
@@ -100,6 +107,10 @@ func TestCorpusFormatsLikeReference(t *testing.T) {
 
 			again, err := format.Source(got)
 			require.NoError(t, err)
+			if reason, ok := notIdempotent[tc.name]; ok {
+				assert.NotEqual(t, string(got), string(again), "case became idempotent; remove it from notIdempotent (%s)", reason)
+				return
+			}
 			assert.Equal(t, string(got), string(again), "formatting is not idempotent")
 		})
 	}

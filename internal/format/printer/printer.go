@@ -24,7 +24,7 @@ func Print(dst []byte, f *syntax.File) []byte {
 	}
 	p := printer{f: f, tr: tr, w: writer{out: dst}}
 	start := len(dst)
-	p.scope(tr.file, f.Decls, true)
+	p.scope(tr.file, canonicalOrder(f), true)
 
 	endGap := gapNone
 	if len(f.Decls) > 0 || p.pendingHasComments() {
@@ -67,9 +67,24 @@ func rank(k syntax.DeclKind) int {
 
 // scope prints the declarations of the file (fileScope) or of a body,
 // leaving the trivia after the last declaration pending.
+//
+// Detached trivia stays at its source position when sorting reorders the
+// file's declarations, like protocompile's printScopeDecls: before each
+// declaration the slots of all source elements up to it are flushed.
 func (p *printer) scope(s *scope, decls []syntax.Decl, fileScope bool) {
+	next := 0
 	for i := range decls {
+		if fileScope {
+			start := int32(decls[i].Start)
+			for ; next < len(s.starts) && s.starts[next] <= start; next++ {
+				p.appendPending(s.slots[next])
+				delete(p.tr.slotOf, s.starts[next])
+			}
+		}
 		p.decl(&decls[i], p.declGap(decls, i, fileScope))
+	}
+	for ; fileScope && next < len(s.starts); next++ {
+		p.appendPending(s.slots[next])
 	}
 	p.appendPending(s.endSlot())
 }
