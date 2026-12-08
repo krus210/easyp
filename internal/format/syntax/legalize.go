@@ -643,6 +643,18 @@ func (p *parser) legalizeFieldLike(d *Decl, start int, inOneof bool) {
 	}
 }
 
+// legalizeMethodParams ports the type count check and path legalization of
+// protocompile's legalizeMethodParams; its modifier checks are not ported.
+func (p *parser) legalizeMethodParams(list *TypeList) {
+	if len(list.Types) != 1 {
+		p.errorAt(list.Open, "expected exactly one type in method parameter list")
+		return
+	}
+	if ty := list.Types[0]; ty.Kind == TypePath {
+		p.legalizePath(ty.Path, pathOptions{allowAbsolute: true})
+	}
+}
+
 func (p *parser) legalizeMethod(d *Decl, start int) {
 	h := d.Header
 	if h.Name.IsZero() {
@@ -667,6 +679,11 @@ func (p *parser) legalizeMethod(d *Decl, start int) {
 	case h.Inputs == nil:
 		h.Corrupt = true
 		p.errorAt(h.Name.First(), "missing method inputs")
+	default:
+		p.legalizeMethodParams(h.Inputs)
+	}
+	if hasSig && h.Outputs != nil {
+		p.legalizeMethodParams(h.Outputs)
 	}
 	if hasSig && h.Outputs == nil {
 		h.Corrupt = true
