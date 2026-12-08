@@ -36,6 +36,10 @@ type attached struct {
 	leading []item
 	// trailing is the comment on the same line after this token.
 	trailing []item
+	// indexed reports that the walker reached the token, as protocompile's
+	// tokenTrivia reports with its second result. Tokens of a group the
+	// walker skipped (see walker.onClose) are not indexed.
+	indexed bool
 }
 
 // scope holds the detached trivia of one scope: the file, a body or a
@@ -183,6 +187,23 @@ func (t *trivia) isFused(idx int) bool {
 	return t.match[idx] > int32(idx)
 }
 
+// isSyntheticClose reports whether item idx is the zero-length close of a
+// bracket left unclosed.
+func (t *trivia) isSyntheticClose(idx int) bool {
+	return len(t.items[idx].text) == 0 && t.match[idx] >= 0 && t.match[idx] < int32(idx)
+}
+
+// walked returns item idx as the walker collects it into trivia: the
+// zero-length close of an unclosed bracket is an empty unrecognized token
+// to protocompile.
+func (t *trivia) walked(idx int) item {
+	it := t.items[idx]
+	if t.isSyntheticClose(idx) {
+		it.unrec = true
+	}
+	return it
+}
+
 func hasComment(items []item) bool {
 	for _, it := range items {
 		if !it.isSpace() && !it.unrec {
@@ -228,6 +249,11 @@ type walker struct {
 	t          *trivia
 	pos        int
 	start, end int
+	// onClose reports that prev stepped back over a bracketed group left
+	// unclosed and stopped on its zero-length close, like protocompile's
+	// cursor: the next item is that close, which is skippable, so the
+	// group itself is never walked.
+	onClose bool
 }
 
 // next returns the next item index and advances, or -1 at the end.
@@ -236,6 +262,11 @@ func (w *walker) next() int {
 		return -1
 	}
 	i := w.pos
+	if w.onClose {
+		w.onClose = false
+		w.pos++
+		return i
+	}
 	if w.t.isFused(i) {
 		w.pos = int(w.t.match[i]) + 1
 	} else {
@@ -244,13 +275,23 @@ func (w *walker) next() int {
 	return i
 }
 
-// prev steps back over one item (a whole bracketed group).
+// prev steps back over one item (a whole bracketed group). Over a group
+// left unclosed it stops on the zero-length close (see onClose).
 func (w *walker) prev() {
-	if w.pos <= w.start {
+	i := w.pos - 1
+	if w.onClose {
+		w.onClose = false
+		i = int(w.t.match[w.pos]) - 1
+	}
+	if i < w.start {
 		return
 	}
-	i := w.pos - 1
 	if m := w.t.match[i]; m >= 0 && m < int32(i) {
+		if w.t.isSyntheticClose(i) {
+			w.pos = i
+			w.onClose = true
+			return
+		}
 		w.pos = int(m)
 		return
 	}
@@ -271,7 +312,7 @@ func (w *walker) peek() int {
 
 func (w *walker) skippable(i int) bool {
 	it := w.t.items[i]
-	return it.isSpace() || it.unrec || w.t.isComment(it)
+	return it.isSpace() || it.unrec || w.t.isComment(it) || w.t.isSyntheticClose(i)
 }
 
 func (w *walker) isSeparator(mode scopeMode, i int) bool {
@@ -297,7 +338,7 @@ func (w *walker) walkScope(openTok int32, mode scopeMode) *scope {
 	hadBlank := false
 	for i := w.next(); i >= 0; i = w.next() {
 		if w.skippable(i) {
-			pending = append(pending, t.items[i])
+			pending = append(pending, t.walked(i))
 			continue
 		}
 		// A comment on the line of the open brace, before the first
@@ -306,6 +347,7 @@ func (w *walker) walkScope(openTok int32, mode scopeMode) *scope {
 			nl := firstNewline(pending)
 			if nl < len(pending) && hasComment(pending[:nl]) {
 				t.tokens[openTok].trailing = pending[:nl]
+				t.tokens[openTok].indexed = true
 				pending = pending[nl:]
 			}
 		}
@@ -318,7 +360,7 @@ func (w *walker) walkScope(openTok int32, mode scopeMode) *scope {
 		s.blankBefore = append(s.blankBefore, blank)
 		tok := t.items[i].tok
 		s.starts = append(s.starts, tok)
-		t.tokens[tok] = attached{leading: rest}
+		t.tokens[tok] = attached{leading: rest, indexed: true}
 		pending = nil
 		hadBlank = w.walkDecl(i, mode)
 	}
@@ -354,7 +396,7 @@ func (w *walker) walkFused(open int, parentSawAssign bool) int {
 	last := len(s.slots) - 1
 	detached, rest := splitDetached(s.slots[last])
 	s.slots[last] = detached
-	t.tokens[t.items[closeIdx].tok] = attached{leading: rest}
+	t.tokens[t.items[closeIdx].tok] = attached{leading: rest, indexed: true}
 	return closeIdx
 }
 
@@ -367,7 +409,7 @@ func (w *walker) walkDecl(first int, mode scopeMode) bool {
 	sawAssign := false
 	for i := first; i >= 0; i = w.next() {
 		if i != first && w.skippable(i) {
-			pending = append(pending, t.items[i])
+			pending = append(pending, t.walked(i))
 			continue
 		}
 		it := t.items[i]
@@ -378,9 +420,10 @@ func (w *walker) walkDecl(first int, mode scopeMode) bool {
 				mode == modeDict && t.is(it, ",") && t.is(t.items[endTok], "}")
 			if hasComment(leading[:nl]) && hoistInline {
 				t.tokens[t.items[endTok].tok].trailing = leading[:nl]
+				t.tokens[t.items[endTok].tok].indexed = true
 				leading = leading[nl:]
 			}
-			t.tokens[it.tok] = attached{leading: leading}
+			t.tokens[it.tok] = attached{leading: leading, indexed: true}
 			pending = nil
 		}
 		if t.is(it, "=") {
@@ -480,6 +523,7 @@ func (w *walker) walkDecl(first int, mode scopeMode) bool {
 	}
 	if len(trailing) > 0 {
 		t.tokens[t.items[endTok].tok].trailing = trailing
+		t.tokens[t.items[endTok].tok].indexed = true
 	}
 	return hasBlankLine
 }

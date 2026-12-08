@@ -274,7 +274,11 @@ func (p *printer) softbreak() {
 
 func (p *printer) decl(d *syntax.Decl, gap gapStyle) {
 	if d.Kind == syntax.DeclEmpty {
-		// The `;` is dropped but its comments are kept.
+		// The `;` is dropped but its comments are kept. A `;` the trivia
+		// walker never reached prints nothing, not even its gap.
+		if !p.tr.tokens[d.Start].indexed {
+			return
+		}
 		p.appendPending(p.tr.leading(d.Start))
 		p.emitTrivia(gap)
 		p.emitTrailing(p.tr.trailing(d.Start))
