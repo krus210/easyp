@@ -39,6 +39,11 @@ func FirstLost(src, out []byte) *Error {
 	}
 	for i := range ts.Len() {
 		text, ok := word(src, ts, i)
+		if !ok && srcTokens.unparsed && ts.Kinds[i] == lexer.KindError && src[ts.Starts[i]] != '/' {
+			// In easyprotoc's view, malformed strings and numbers are
+			// errors; everything but a comment counts.
+			text, ok = string(src[ts.Starts[i]:ts.Starts[i]+ts.Lens[i]]), true
+		}
 		if !ok {
 			continue
 		}

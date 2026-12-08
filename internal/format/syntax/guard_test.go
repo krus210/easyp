@@ -45,9 +45,9 @@ func TestFirstLostFindsDroppedSource(t *testing.T) {
 			// protocompile parses nothing in a file that is not UTF-8, so
 			// buf prints it empty.
 			name: "file with invalid UTF-8",
-			src:  "syntax = \"proto3\";\n// \xff\nmessage M {}\n",
+			src:  "// \xff\n\"\xff\"\n",
 			out:  "",
-			line: 1, col: 1,
+			line: 2, col: 1,
 		},
 		{
 			name: "second occurrence dropped",
