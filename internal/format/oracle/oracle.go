@@ -46,6 +46,9 @@ type Result struct {
 	Errors []Diagnostic
 	// Output is what buf format prints when the file is not corrupt.
 	Output string
+	// Panic is the message of a panic protocompile recovered from. The
+	// parse stops at the panic, so the rest of the result is no reference.
+	Panic string
 }
 
 var bom = []byte("\xEF\xBB\xBF")
@@ -71,6 +74,10 @@ func Parse(path string, src []byte) (Result, error) {
 	slices.SortFunc(res.Tokens, func(a, b Span) int { return cmp.Compare(a.Start, b.Start) })
 
 	for _, d := range r.Diagnostics {
+		if d.Level() == report.ICE {
+			res.Panic = d.Message()
+			continue
+		}
 		primary := d.Primary()
 		if d.Level() < report.Error || primary.IsZero() {
 			continue

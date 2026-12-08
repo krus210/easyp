@@ -109,16 +109,9 @@ func TestTokenBoundariesMatchOracle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var got []oracle.Span
-			for i := range f.Len() {
-				if start, end := f.Span(i); end > start {
-					got = append(got, oracle.Span{Start: start, End: end})
-				}
-			}
-			for i := range max(len(got), len(res.Tokens)) {
-				if i >= len(got) || i >= len(res.Tokens) || got[i] != res.Tokens[i] {
-					t.Fatalf("token %d: easyp %s, oracle %s", i, span(tc.src, got, i), span(tc.src, res.Tokens, i))
-				}
+			got := spans(f)
+			if i := firstDiff(got, res.Tokens); i >= 0 {
+				t.Fatalf("token %d: easyp %s, oracle %s", i, span(tc.src, got, i), span(tc.src, res.Tokens, i))
 			}
 		})
 	}
@@ -234,5 +227,27 @@ func TestCorruptDecisionMatchesOracle(t *testing.T) {
 				t.Fatalf("first error: easyp %d:%d %s, oracle %d:%d %s", got.Line, got.Column, got.Message, want.Line, want.Column, want.Message)
 			}
 		})
+	}
+}
+
+// TestParseReportsPanic checks that a panic protocompile recovers from is
+// reported: the parse stops there, so the result is no reference. The
+// pinned protocompile panics while diagnosing the unexpected end of file
+// after an identifier followed by U+05F4.
+func TestParseReportsPanic(t *testing.T) {
+	t.Parallel()
+	res, err := oracle.Parse("f.proto", []byte("A״"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Panic == "" {
+		t.Fatal("protocompile panics on this input; the oracle must report it")
+	}
+	res, err = oracle.Parse("f.proto", []byte("syntax = \"proto3\";\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Panic != "" {
+		t.Fatalf("unexpected panic: %s", res.Panic)
 	}
 }
