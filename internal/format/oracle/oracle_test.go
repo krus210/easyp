@@ -145,8 +145,6 @@ var unportedFirstErrors = map[string]string{
 	"upstream/protocompile/parser/lists.proto":                         "unexpected array expression in option setting value",
 	"upstream/protocompile/parser/method/bad_type.proto":               "unexpected `optional` modifier in method signature",
 	"upstream/protocompile/parser/option/cel_literals.proto":           "invalid digit in decimal integer literal",
-	"upstream/protocompile/parser/option/exotic_base.proto":            "unsupported base for integer literal",
-	"upstream/protocompile/parser/option/thousands.proto":              "integer literal contains underscores",
 	"upstream/protocompile/parser/option/values.proto":                 "unexpected range expression in option setting value",
 	"upstream/protocompile/parser/range/escapes.proto":                 "reserved message field name is not a valid identifier",
 	"upstream/protocompile/parser/range/extension_names.proto":         "unexpected string literal in extension range",
