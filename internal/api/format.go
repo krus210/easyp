@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
@@ -14,16 +15,62 @@ type Format struct{}
 
 var _ Handler = (*Format)(nil)
 
+var (
+	flagFormatWrite = &cli.BoolFlag{
+		Name:    "write",
+		Aliases: []string{"w"},
+		Usage:   "rewrite files in place; already formatted files are not touched",
+	}
+	flagFormatOutput = &cli.StringFlag{
+		Name:      "output",
+		Aliases:   []string{"o"},
+		Usage:     "write the result to a .proto file or a directory instead of stdout (\"-\")",
+		Value:     "-",
+		TakesFile: true,
+	}
+	flagFormatExitCode = &cli.BoolFlag{
+		Name:  "exit-code",
+		Usage: "exit with 1 if any file was not already formatted",
+	}
+	flagFormatPath = &cli.StringSliceFlag{
+		Name:  "path",
+		Usage: "limit a directory input to these files or directories; repeatable",
+	}
+	flagFormatExcludePath = &cli.StringSliceFlag{
+		Name:  "exclude-path",
+		Usage: "exclude these files or directories from a directory input; repeatable",
+	}
+	flagFormatDisableSymlinks = &cli.BoolFlag{
+		Name:  "disable-symlinks",
+		Usage: "do not follow symlinks",
+	}
+	flagFormatStdinFilepath = &cli.StringFlag{
+		Name: "stdin-filepath",
+		Usage: "format one .proto file read from stdin and print it to stdout; the path is only used in messages. " +
+			"Cannot be used with a path argument, --write, --output, --path or --exclude-path",
+	}
+)
+
 // Command implements Handler.
 func (f Format) Command() *cli.Command {
 	return &cli.Command{
 		Name:      "format",
 		Usage:     "format .proto files like buf format",
 		ArgsUsage: "[path]",
-		Description: "Prints the formatted .proto files to stdout. Without a path, formats the current directory and " +
-			"skips easyp_vendor, node_modules, hidden directories and nested Git repositories; an explicit file or " +
-			"directory is formatted without skipping. No protobuf.mod, protobuf.lock or network access is needed.",
+		Description: "Prints the formatted .proto files to stdout, or rewrites them with --write. Without a path, " +
+			"formats the current directory and skips easyp_vendor, node_modules, hidden directories and nested Git " +
+			"repositories unless --path names them; an explicit file or directory is formatted without skipping. " +
+			"Flags go before the path. No protobuf.mod, protobuf.lock or network access is needed.",
 		Action: f.Action,
+		Flags: []cli.Flag{
+			flagFormatWrite,
+			flagFormatOutput,
+			flagFormatExitCode,
+			flagFormatPath,
+			flagFormatExcludePath,
+			flagFormatDisableSymlinks,
+			flagFormatStdinFilepath,
+		},
 	}
 }
 
@@ -37,12 +84,30 @@ func (f Format) Action(ctx *cli.Context) error {
 		return fmt.Errorf("Getwd: %w", err)
 	}
 	err = format.Run(format.Options{
-		Root:   root,
-		Path:   ctx.Args().First(),
-		Stdout: ctx.App.Writer,
+		Root:            root,
+		Path:            ctx.Args().First(),
+		Paths:           ctx.StringSlice(flagFormatPath.Name),
+		ExcludePaths:    ctx.StringSlice(flagFormatExcludePath.Name),
+		DisableSymlinks: ctx.Bool(flagFormatDisableSymlinks.Name),
+		Write:           ctx.Bool(flagFormatWrite.Name),
+		Output:          ctx.String(flagFormatOutput.Name),
+		ExitCode:        ctx.Bool(flagFormatExitCode.Name),
+		StdinFilepath:   ctx.String(flagFormatStdinFilepath.Name),
+		Stdin:           ctx.App.Reader,
+		Stdout:          ctx.App.Writer,
 	})
-	if err != nil {
+	var failure *format.Failure
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, format.ErrUnformatted):
+		return findingsExit(err)
+	case errors.As(err, &failure):
+		if _, writeErr := fmt.Fprintf(ctx.App.ErrWriter, "Failure: %s\n", failure.Message); writeErr != nil {
+			return fmt.Errorf("Fprintf: %w", writeErr)
+		}
+		return loggedExit(ExitCodeError, err)
+	default:
 		return fmt.Errorf("Run: %w", err)
 	}
-	return nil
 }
