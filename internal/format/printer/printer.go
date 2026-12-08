@@ -17,7 +17,7 @@ const indentUnit = "  "
 // with exactly one newline.
 func Print(dst []byte, f *syntax.File) []byte {
 	p := printer{f: f, out: dst}
-	if p.scope(f.Decls, 0, true) {
+	if p.scope(canonicalOrder(f.Decls), 0, true) {
 		p.out = append(p.out, '\n')
 	}
 	return p.out
@@ -85,6 +85,11 @@ func (p *printer) blankBefore(prev, curr *syntax.Decl, fileScope bool) bool {
 		case currRank == prevRank && (curr.Kind == syntax.DeclImport || curr.Kind == syntax.DeclOption):
 			return false
 		}
+	}
+	// The first declaration of the source has nothing before it, even when
+	// sorting moved it down.
+	if fileScope && curr.Start == p.f.Decls[0].Start {
+		return false
 	}
 	return p.f.NewlinesBefore(curr.Start) >= 2
 }
