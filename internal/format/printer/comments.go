@@ -19,7 +19,6 @@ const (
 	gapSpace
 	gapNewline
 	// gapSoftline is a space in a flat group and a line break otherwise.
-	// Nothing is printed in a flat group yet, so it always breaks.
 	gapSoftline
 	gapBlankline
 	// gapInline is gapNone without comments; comments get a space before
@@ -33,24 +32,57 @@ const (
 	gapPreserveTight
 )
 
-// context carries the formatting behaviors of the construct being printed.
+// context carries the formatting behaviors of the construct being printed
+// (protocompile context.go).
 type context struct {
 	// lineToBlock rewrites trailing `//` comments to `/* */` where code
 	// follows on the same line.
 	lineToBlock bool
+	// indentExpr indents the parts of a compound string after `=` or `:`.
+	indentExpr bool
 	// trailingBlockOnNewLine puts trailing block comments on their own line
 	// in a scope printed one element per line.
 	trailingBlockOnNewLine bool
 	// pairLeadingBlock keeps a leading block comment on its element's line.
 	pairLeadingBlock bool
+	// pathInValueContext marks a path printed as a value, whose final
+	// trailing block comment follows the enclosing scope's policy.
+	pathInValueContext bool
+}
+
+// modifier changes one context field.
+type modifier func(*context)
+
+func lineToBlock(v bool) modifier { return func(c *context) { c.lineToBlock = v } }
+func indentExpr(v bool) modifier  { return func(c *context) { c.indentExpr = v } }
+func trailingBlockOnNewLine(v bool) modifier {
+	return func(c *context) { c.trailingBlockOnNewLine = v }
+}
+func pairLeadingBlock(v bool) modifier   { return func(c *context) { c.pairLeadingBlock = v } }
+func pathInValueContext(v bool) modifier { return func(c *context) { c.pathInValueContext = v } }
+
+// with applies modifiers and returns a function restoring the previous
+// context; the restorer may be called more than once.
+func (c *context) with(modifiers ...modifier) func() {
+	saved := *c
+	for _, m := range modifiers {
+		m(c)
+	}
+	return func() { *c = saved }
 }
 
 func (p *printer) emitGap(gap gapStyle) {
 	switch gap {
 	case gapSpace:
 		p.w.space()
-	case gapNewline, gapSoftline:
+	case gapNewline:
 		p.w.newline(1)
+	case gapSoftline:
+		if p.flat {
+			p.w.space()
+		} else {
+			p.w.newline(1)
+		}
 	case gapBlankline:
 		p.w.newline(2)
 	case gapNone, gapInline, gapPreserve, gapPreserveTight:

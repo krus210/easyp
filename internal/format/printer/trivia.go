@@ -8,6 +8,8 @@ package printer
 import (
 	"bytes"
 
+	"github.com/easyp-tech/easyprotoc/lexer"
+
 	"github.com/easyp-tech/easyp/internal/format/syntax"
 )
 
@@ -54,6 +56,11 @@ func (s *scope) endSlot() []item {
 		return nil
 	}
 	return s.slots[len(s.slots)-1]
+}
+
+// hasBlankBefore reports a blank line before element i.
+func (s *scope) hasBlankBefore(i int) bool {
+	return s != nil && i < len(s.blankBefore) && s.blankBefore[i]
 }
 
 func (s *scope) hasComments() bool {
@@ -145,21 +152,38 @@ func (t *trivia) split() {
 	appendSpace(f.Gap(f.Len()))
 }
 
-// matchBrackets pairs `(` `[` `{` with their closing brackets, and `<` `>`
-// of map types, like protocompile fuses them.
+// matchBrackets pairs `(` `[` `{` `<` with their closing brackets, and the
+// first and last string of a run of adjacent strings, like protocompile's
+// lexer and parser fuse them: the angle brackets of map types and message
+// literals are the only `<` `>` of the language, and a compound string is
+// one fused token whose interior strings form a scope.
 func (t *trivia) matchBrackets() {
 	t.match = make([]int32, len(t.items))
 	var stack []int32
-	prevCode := int32(-1)
+	runStart, runEnd := -1, -1
+	endRun := func() {
+		if runEnd > runStart {
+			t.match[runStart] = int32(runEnd)
+			t.match[runEnd] = int32(runStart)
+		}
+		runStart, runEnd = -1, -1
+	}
 	for i, it := range t.items {
 		t.match[i] = -1
 		if it.isSpace() || t.f.IsComment(int(it.tok)) {
 			continue
 		}
 		tok := int(it.tok)
+		if t.f.Kind(tok) == lexer.KindString {
+			if runStart < 0 {
+				runStart = i
+			}
+			runEnd = i
+			continue
+		}
+		endRun()
 		switch {
-		case t.f.Is(tok, "("), t.f.Is(tok, "["), t.f.Is(tok, "{"),
-			t.f.Is(tok, "<") && prevCode >= 0 && t.f.Is(int(prevCode), "map"):
+		case t.f.Is(tok, "("), t.f.Is(tok, "["), t.f.Is(tok, "{"), t.f.Is(tok, "<"):
 			stack = append(stack, int32(i))
 		case t.f.Is(tok, ")"), t.f.Is(tok, "]"), t.f.Is(tok, "}"), t.f.Is(tok, ">"):
 			if len(stack) > 0 && closes(t.f, int(t.items[stack[len(stack)-1]].tok), tok) {
@@ -169,8 +193,8 @@ func (t *trivia) matchBrackets() {
 				t.match[i] = open
 			}
 		}
-		prevCode = it.tok
 	}
+	endRun()
 }
 
 func closes(f *syntax.File, open, close int) bool {
@@ -186,11 +210,7 @@ func closes(f *syntax.File, open, close int) bool {
 	}
 }
 
-// leading returns the trivia to flush before code token i: the detached
-// slot of the element it starts, if any, then its leading trivia.
-func (t *trivia) leading(i int) (slot, leading []item) {
-	return t.slotOf[int32(i)], t.tokens[i].leading
-}
+func (t *trivia) leading(i int) []item { return t.tokens[i].leading }
 
 func (t *trivia) trailing(i int) []item { return t.tokens[i].trailing }
 

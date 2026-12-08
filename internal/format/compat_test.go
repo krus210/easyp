@@ -11,8 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/easyp-tech/easyprotoc/protoc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/easyp-tech/easyp/internal/format"
 	"github.com/easyp-tech/easyp/internal/format/reference"
@@ -31,6 +34,16 @@ const corpusDir = "testdata/compat"
 // must change the output too; a case that becomes idempotent is removed here.
 var notIdempotent = map[string]string{
 	"header/options_noncanonical.proto": "buf sorts an option name written with spaces by a key without its parenthesized components, then prints the name canonically, so its own output sorts differently",
+}
+
+// dropsComments lists corpus cases on which the reference buf itself loses
+// comment text. EasyP prints what buf prints, so the comments invariant
+// expects exactly the listed comments to disappear.
+var dropsComments = map[string][]string{
+	// buf elides the separators of message literal fields and prints only
+	// their trailing comments; a comment on its own line before a `,` is
+	// lost.
+	"upstream/buf/proto2/option/v1/option_message_field.proto": {"Leadingcommenton','"},
 }
 
 type corpusCase struct {
@@ -130,9 +143,82 @@ func TestCorpusKeepsComments(t *testing.T) {
 
 			got, err := format.Source(input)
 			require.NoError(t, err)
-			assert.Equal(t, commentTexts(t, input), commentTexts(t, got))
+			want := slices.DeleteFunc(commentTexts(t, input), func(text string) bool {
+				return slices.Contains(dropsComments[tc.name], text)
+			})
+			assert.Equal(t, want, commentTexts(t, got))
 		})
 	}
+}
+
+// TestCorpusKeepsSchema checks that formatting does not change the meaning
+// of a file: every corpus input that easyprotoc compiles, with its imports
+// resolved from its directory, compiles to the same descriptor after
+// formatting. Inputs that do not compile (missing imports, deliberately odd
+// sources) are skipped.
+func TestCorpusKeepsSchema(t *testing.T) {
+	t.Parallel()
+
+	compiled := 0
+	for _, tc := range corpus(t) {
+		input, err := os.ReadFile(tc.input)
+		require.NoError(t, err)
+		name := filepath.Base(tc.input)
+		dir := protoc.DirResolver(filepath.Dir(tc.input))
+		compile := func(src []byte) (*descriptorpb.FileDescriptorSet, error) {
+			result, err := protoc.Compile(t.Context(), []string{name},
+				protoc.WithResolver(protoc.MultiResolver{protoc.MemResolver{name: src}, dir}),
+				protoc.WithStandardImports(true),
+			)
+			if err != nil {
+				return nil, err
+			}
+			return result.DescriptorSet(), nil
+		}
+		want, err := compile(input)
+		if err != nil {
+			continue
+		}
+		compiled++
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := format.Source(input)
+			require.NoError(t, err)
+			gotSet, err := compile(got)
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(sortImports(want), sortImports(gotSet)), "descriptor changed by formatting")
+		})
+	}
+	t.Logf("%d corpus inputs compile", compiled)
+	assert.NotZero(t, compiled)
+}
+
+// sortImports sorts the dependencies of every file, keeping the public and
+// weak markers on the same imports: the formatter sorts imports, which
+// changes only their order.
+func sortImports(set *descriptorpb.FileDescriptorSet) *descriptorpb.FileDescriptorSet {
+	set = proto.CloneOf(set)
+	for _, file := range set.GetFile() {
+		deps := file.GetDependency()
+		public := make(map[string]bool)
+		for _, i := range file.GetPublicDependency() {
+			public[deps[i]] = true
+		}
+		weak := make(map[string]bool)
+		for _, i := range file.GetWeakDependency() {
+			weak[deps[i]] = true
+		}
+		slices.Sort(deps)
+		file.PublicDependency, file.WeakDependency = nil, nil
+		for i, dep := range deps {
+			if public[dep] {
+				file.PublicDependency = append(file.PublicDependency, int32(i))
+			}
+			if weak[dep] {
+				file.WeakDependency = append(file.WeakDependency, int32(i))
+			}
+		}
+	}
+	return set
 }
 
 // commentTexts returns the sorted texts of the comments in src without
