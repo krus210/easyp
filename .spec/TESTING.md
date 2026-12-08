@@ -299,6 +299,16 @@ task dev-tools:check
 
 # Validate the native v1 example in a temporary workspace
 task proto:check
+
+# easyp format against the pinned buf: corpus check and regeneration,
+# googleapis hashes, protocompile oracle, its corpus coverage and fuzzing
+task format:check
+task format:reference
+task format:googleapis
+task format:googleapis:update
+task format:oracle
+task format:oracle:coverage
+FUZZTIME=5m task format:fuzz
 ~~~
 
 Run at least the package tests you touched after a behavior change. Run
