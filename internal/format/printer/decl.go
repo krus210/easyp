@@ -14,7 +14,6 @@ func (p *printer) printSyntax(h *syntax.Header, gap gapStyle) {
 	p.printToken(h.Eq, gapSpace)
 	p.printExpr(h.Value, gapSpace)
 	p.printCompactOptions(h.Options)
-	p.printRest(h)
 	p.printToken(h.Semi, gapInline)
 }
 
@@ -22,7 +21,6 @@ func (p *printer) printPackage(h *syntax.Header, gap gapStyle) {
 	p.printToken(h.Keyword, gap)
 	p.printPath(h.Name, gapSpace)
 	p.printCompactOptions(h.Options)
-	p.printRest(h)
 	p.printToken(h.Semi, gapInline)
 }
 
@@ -33,7 +31,6 @@ func (p *printer) printImport(h *syntax.Header, gap gapStyle) {
 	}
 	p.printExpr(h.Value, gapSpace)
 	p.printCompactOptions(h.Options)
-	p.printRest(h)
 	p.printToken(h.Semi, gapInline)
 }
 
@@ -46,15 +43,7 @@ func (p *printer) printRange(h *syntax.Header, gap gapStyle) {
 		p.printExpr(&h.Ranges[i], gapSpace)
 	}
 	p.printCompactOptions(h.Options)
-	p.printRest(h)
 	p.printToken(h.Semi, gapInline)
-}
-
-// printRest prints tokens the grammar did not consume, separated by spaces.
-func (p *printer) printRest(h *syntax.Header) {
-	for _, i := range h.Rest {
-		p.printToken(i, gapSpace)
-	}
 }
 
 // printDefPrefixes prints the modifiers before a definition keyword and
@@ -67,6 +56,10 @@ func (p *printer) printDefPrefixes(prefixes []int, gap gapStyle) gapStyle {
 	return gap
 }
 
+// printDef prints a definition by its classification, like protocompile's
+// printDef: each kind prints only the parts that kind has, so the parts a
+// broken definition has in excess (a field's body, a message's value) are
+// not printed.
 func (p *printer) printDef(h *syntax.Header, body *syntax.Body, gap gapStyle) {
 	switch h.Def {
 	case syntax.DefOption:
@@ -80,10 +73,12 @@ func (p *printer) printDef(h *syntax.Header, body *syntax.Body, gap gapStyle) {
 			p.printExpr(h.Value, gapSpace)
 			restore()
 		}
+		p.printToken(h.Semi, gapInline)
 	case syntax.DefMessage, syntax.DefEnum, syntax.DefService, syntax.DefOneof, syntax.DefExtend:
 		gap = p.printDefPrefixes(h.Prefixes, gap)
 		p.printToken(h.Keyword, gap)
 		p.printPath(h.Name, gapSpace)
+		p.printBody(body)
 	case syntax.DefGroup:
 		gap = p.printDefPrefixes(h.Prefixes, gap)
 		p.printToken(h.Keyword, gap)
@@ -93,6 +88,7 @@ func (p *printer) printDef(h *syntax.Header, body *syntax.Body, gap gapStyle) {
 			p.printExpr(h.Value, gapSpace)
 		}
 		p.printCompactOptions(h.Options)
+		p.printBody(body)
 	case syntax.DefField:
 		p.printType(h.Type, gap)
 		p.printPath(h.Name, gapSpace)
@@ -101,6 +97,7 @@ func (p *printer) printDef(h *syntax.Header, body *syntax.Body, gap gapStyle) {
 			p.printExpr(h.Value, gapSpace)
 		}
 		p.printCompactOptions(h.Options)
+		p.printToken(h.Semi, gapInline)
 	case syntax.DefEnumValue:
 		p.printPath(h.Name, gap)
 		if h.Eq >= 0 {
@@ -108,26 +105,52 @@ func (p *printer) printDef(h *syntax.Header, body *syntax.Body, gap gapStyle) {
 			p.printExpr(h.Value, gapSpace)
 		}
 		p.printCompactOptions(h.Options)
+		p.printToken(h.Semi, gapInline)
 	case syntax.DefMethod:
-		gap = p.printDefPrefixes(h.Prefixes, gap)
 		p.printToken(h.Keyword, gap)
 		p.printPath(h.Name, gapSpace)
-		if h.Inputs != nil {
-			p.printSignatureList(h.Inputs, gapPreserve)
+		p.printSignature(h)
+		p.printBodyOrSemi(h, body)
+	case syntax.DefInvalid:
+		// printInvalidDef
+		p.printType(h.Type, gap)
+		p.printPath(h.Name, gapSpace)
+		p.printSignature(h)
+		if h.Eq >= 0 {
+			p.printToken(h.Eq, gapSpace)
+			p.printExpr(h.Value, gapSpace)
 		}
-		if h.Returns >= 0 {
-			p.printToken(h.Returns, gapSpace)
-			if h.Outputs != nil {
-				p.printSignatureList(h.Outputs, gapSpace)
-			}
-		}
+		p.printCompactOptions(h.Options)
+		p.printBodyOrSemi(h, body)
 	}
-	p.printRest(h)
+}
+
+func (p *printer) printBody(body *syntax.Body) {
+	if body != nil {
+		p.body(body)
+	}
+}
+
+func (p *printer) printBodyOrSemi(h *syntax.Header, body *syntax.Body) {
 	if body != nil {
 		p.body(body)
 		return
 	}
 	p.printToken(h.Semi, gapInline)
+}
+
+// printSignature prints an rpc signature; a list written without
+// parentheses is not printed.
+func (p *printer) printSignature(h *syntax.Header) {
+	if h.Inputs != nil && h.Inputs.Open >= 0 {
+		p.printSignatureList(h.Inputs, gapPreserve)
+	}
+	if h.Returns >= 0 {
+		p.printToken(h.Returns, gapSpace)
+		if h.Outputs != nil && h.Outputs.Open >= 0 {
+			p.printSignatureList(h.Outputs, gapSpace)
+		}
+	}
 }
 
 // printSignatureList prints one bracketed type list of an rpc signature.

@@ -28,7 +28,8 @@ func Print(dst []byte, f *syntax.File) []byte {
 	}
 	p := printer{f: f, tr: tr, w: writer{out: dst}}
 	start := len(dst)
-	p.scope(tr.file, canonicalOrder(f), true)
+	decls, srcIdx := canonicalOrder(f)
+	p.scope(tr.file, decls, srcIdx, true)
 
 	endGap := gapNone
 	if len(f.Decls) > 0 || p.pendingHasComments() {
@@ -73,35 +74,33 @@ func rank(k syntax.DeclKind) int {
 }
 
 // scope prints the declarations of the file (fileScope) or of a body,
-// leaving the trivia after the last declaration pending.
+// leaving the trivia after the last declaration pending (printScopeDecls).
 //
-// Detached trivia stays at its source position when sorting reorders the
-// file's declarations, like protocompile's printScopeDecls: before each
-// declaration the slots of all source elements up to it are flushed.
-func (p *printer) scope(s *scope, decls []syntax.Decl, fileScope bool) {
-	next := 0
+// Trivia slots are indexed by source position: srcIdx[i] is the source
+// index of decls[i], which differs from i when sorting reordered the file.
+// Before each declaration the slots of all source elements up to it are
+// flushed, so detached trivia stays at its source position. Like
+// protocompile, slots and blank lines are looked up by index, so they follow
+// the trivia walker's elements even where those differ from the parsed
+// declarations in a broken source.
+func (p *printer) scope(s *scope, decls []syntax.Decl, srcIdx []int, fileScope bool) {
+	lastSrc := -1
 	for i := range decls {
-		if fileScope {
-			start := int32(decls[i].Start)
-			for ; next < len(s.starts) && s.starts[next] <= start; next++ {
-				p.appendPending(s.slots[next])
-			}
-		} else {
-			p.appendPending(p.tr.slotOf[int32(decls[i].Start)])
+		src := srcIdx[i]
+		for k := lastSrc + 1; k <= src; k++ {
+			p.emitTriviaSlot(s, k)
 		}
-		p.decl(&decls[i], p.declGap(decls, i, fileScope))
+		lastSrc = max(lastSrc, src)
+		p.decl(&decls[i], p.declGap(decls, s, i, src, fileScope))
 	}
-	for ; fileScope && next < len(s.starts); next++ {
-		p.appendPending(s.slots[next])
-	}
-	p.appendPending(s.endSlot())
+	p.emitRemainingTrivia(s, lastSrc+1)
 }
 
 // declGap mirrors protocompile's declGap: in the file header a blank line
 // separates the syntax declaration from anything but package and precedes
 // the first import and the first option, imports and options are never
 // separated, and elsewhere a blank line is kept iff the source had one.
-func (p *printer) declGap(decls []syntax.Decl, i int, fileScope bool) gapStyle {
+func (p *printer) declGap(decls []syntax.Decl, s *scope, i, src int, fileScope bool) gapStyle {
 	if i == 0 {
 		if fileScope {
 			return gapNone
@@ -120,7 +119,7 @@ func (p *printer) declGap(decls []syntax.Decl, i int, fileScope bool) gapStyle {
 			return gapNewline
 		}
 	}
-	if p.tr.blankOf[int32(curr.Start)] {
+	if s.hasBlankBefore(src) {
 		return gapBlankline
 	}
 	return gapNewline
@@ -278,6 +277,12 @@ func (p *printer) decl(d *syntax.Decl, gap gapStyle) {
 		p.emitTrailing(p.tr.trailing(d.Start))
 		return
 	}
+	if d.Kind == syntax.DeclBody {
+		// Like protocompile, a bare body ignores the gap: its `{` follows
+		// the previous declaration after a space.
+		p.body(d.Body)
+		return
+	}
 	h := p.f.Header(d)
 	switch d.Kind {
 	case syntax.DeclSyntax, syntax.DeclEdition:
@@ -314,7 +319,11 @@ func (p *printer) body(b *syntax.Body) {
 	}
 
 	p.indent(func() {
-		p.scope(s, b.Decls, false)
+		srcIdx := make([]int, len(b.Decls))
+		for i := range srcIdx {
+			srcIdx[i] = i
+		}
+		p.scope(s, b.Decls, srcIdx, false)
 		if len(closeComments) > 0 || p.pendingHasComments() {
 			p.emitCloseComments(closeComments, s.blankBeforeClose)
 		}

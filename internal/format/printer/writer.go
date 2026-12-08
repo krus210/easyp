@@ -21,7 +21,12 @@ func (w *writer) newline(n int) {
 	w.breaks++
 }
 
+// text writes s after the pending whitespace. Like dom.Text, empty text is
+// no tag at all and leaves the whitespace pending.
 func (w *writer) text(s []byte) {
+	if len(s) == 0 {
+		return
+	}
 	w.flush()
 	w.out = append(w.out, s...)
 }

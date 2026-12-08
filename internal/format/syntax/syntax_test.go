@@ -97,28 +97,37 @@ func TestParseBuildsDeclTree(t *testing.T) {
 	assert.Equal(t, "message", string(f.Text(nested.Start)))
 }
 
-func TestParseRejectsUnbalancedInput(t *testing.T) {
+// TestParseRecoversFromSyntaxErrors checks the corrupt decision and the
+// first error position on small broken inputs. Expected values are what the
+// protocompile oracle reports (internal/format/oracle); columns count bytes.
+func TestParseRecoversFromSyntaxErrors(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name string
-		src  string
-		line int
-		col  int
+		name    string
+		src     string
+		corrupt bool
+		line    int
+		col     int
 	}{
 		{name: "unclosed body", src: "message A {\n  int32 a = 1;\n", line: 1, col: 11},
 		{name: "stray close", src: "message A {}\n}\n", line: 2, col: 1},
-		{name: "missing semicolon at eof", src: "syntax = \"proto3\"", line: 1, col: 1},
-		{name: "lexer error", src: "message A { int32 a = 1a; }", line: 1, col: 23},
+		{name: "missing semicolon at eof", src: "syntax = \"proto3\"", line: 1, col: 18},
+		{name: "bad number", src: "message A { int32 a = 1a; }", line: 1, col: 13},
+		{name: "field without name at file scope", src: "syntax = \"proto3\";\nident\n", corrupt: true, line: 2, col: 1},
+		{name: "byte order mark counts three bytes", src: "\xEF\xBB\xBFmessage {}\n", corrupt: true, line: 1, col: 4},
+		{name: "tab counts one byte", src: "\tmessage {}\n", corrupt: true, line: 1, col: 2},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := syntax.Parse([]byte(tt.src))
-			var synErr *syntax.Error
-			require.ErrorAs(t, err, &synErr)
-			assert.Equal(t, tt.line, synErr.Line)
-			assert.Equal(t, tt.col, synErr.Column)
+			f, err := syntax.Parse([]byte(tt.src))
+			require.NoError(t, err)
+			assert.Equal(t, tt.corrupt, f.Corrupt())
+			require.NotEmpty(t, f.Errors())
+			first := f.Errors()[0]
+			assert.Equal(t, tt.line, first.Line)
+			assert.Equal(t, tt.col, first.Column)
 		})
 	}
 }

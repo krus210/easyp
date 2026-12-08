@@ -50,14 +50,6 @@ type scope struct {
 	blankBeforeClose bool
 }
 
-// endSlot returns the trivia between the last element and the scope's end.
-func (s *scope) endSlot() []item {
-	if s == nil || len(s.slots) == 0 {
-		return nil
-	}
-	return s.slots[len(s.slots)-1]
-}
-
 // hasBlankBefore reports a blank line before element i.
 func (s *scope) hasBlankBefore(i int) bool {
 	return s != nil && i < len(s.blankBefore) && s.blankBefore[i]
@@ -89,10 +81,6 @@ type trivia struct {
 	// holds the file scope.
 	scopes map[int32]*scope
 	file   *scope
-	// slotOf maps the token index of an element start to its slot.
-	slotOf map[int32][]item
-	// blankOf reports a blank line before the element starting at a token.
-	blankOf map[int32]bool
 }
 
 // scopeMode classifies a scope: decl scopes end elements at `;` or a body,
@@ -109,12 +97,10 @@ func (m scopeMode) isLiteral() bool { return m == modeList || m == modeDict }
 
 func newTrivia(f *syntax.File) *trivia {
 	t := &trivia{
-		f:       f,
-		tokens:  make([]attached, f.Len()),
-		itemOf:  make([]int32, f.Len()),
-		scopes:  make(map[int32]*scope),
-		slotOf:  make(map[int32][]item),
-		blankOf: make(map[int32]bool),
+		f:      f,
+		tokens: make([]attached, f.Len()),
+		itemOf: make([]int32, f.Len()),
+		scopes: make(map[int32]*scope),
 	}
 	t.split()
 	t.matchBrackets()
@@ -147,66 +133,32 @@ func (t *trivia) split() {
 		}
 		appendSpace(gap)
 		t.itemOf[i] = int32(len(t.items))
+		if f.Kind(i) == lexer.KindError {
+			// Unrecognized bytes are skipped like whitespace and never
+			// printed; a zero-length closing token at EOF is an item so
+			// its bracket has a partner.
+			if len(f.Text(i)) > 0 {
+				continue
+			}
+		}
 		t.items = append(t.items, item{tok: int32(i), text: f.Text(i)})
 	}
 	appendSpace(f.Gap(f.Len()))
 }
 
-// matchBrackets pairs `(` `[` `{` `<` with their closing brackets, and the
-// first and last string of a run of adjacent strings, like protocompile's
-// lexer and parser fuse them: the angle brackets of map types and message
-// literals are the only `<` `>` of the language, and a compound string is
-// one fused token whose interior strings form a scope.
+// matchBrackets pairs the items of the tokens the parser fused: brackets,
+// the angle brackets of map types and message literals, and the first and
+// last of adjacent strings (a compound string is one fused token whose
+// interior strings form a scope), like protocompile's lexer and parser.
 func (t *trivia) matchBrackets() {
 	t.match = make([]int32, len(t.items))
-	var stack []int32
-	runStart, runEnd := -1, -1
-	endRun := func() {
-		if runEnd > runStart {
-			t.match[runStart] = int32(runEnd)
-			t.match[runEnd] = int32(runStart)
-		}
-		runStart, runEnd = -1, -1
-	}
 	for i, it := range t.items {
 		t.match[i] = -1
-		if it.isSpace() || t.f.IsComment(int(it.tok)) {
-			continue
-		}
-		tok := int(it.tok)
-		if t.f.Kind(tok) == lexer.KindString {
-			if runStart < 0 {
-				runStart = i
-			}
-			runEnd = i
-			continue
-		}
-		endRun()
-		switch {
-		case t.f.Is(tok, "("), t.f.Is(tok, "["), t.f.Is(tok, "{"), t.f.Is(tok, "<"):
-			stack = append(stack, int32(i))
-		case t.f.Is(tok, ")"), t.f.Is(tok, "]"), t.f.Is(tok, "}"), t.f.Is(tok, ">"):
-			if len(stack) > 0 && closes(t.f, int(t.items[stack[len(stack)-1]].tok), tok) {
-				open := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				t.match[open] = int32(i)
-				t.match[i] = open
+		if it.tok >= 0 {
+			if m := t.f.Match(int(it.tok)); m >= 0 {
+				t.match[i] = t.itemOf[m]
 			}
 		}
-	}
-	endRun()
-}
-
-func closes(f *syntax.File, open, close int) bool {
-	switch {
-	case f.Is(open, "("):
-		return f.Is(close, ")")
-	case f.Is(open, "["):
-		return f.Is(close, "]")
-	case f.Is(open, "{"):
-		return f.Is(close, "}")
-	default:
-		return f.Is(close, ">")
 	}
 }
 
@@ -376,10 +328,6 @@ func (w *walker) walkScope(openTok int32, mode scopeMode) *scope {
 		hadBlank = hasComment(detached) && hasComment(rest)
 	}
 	s.blankBeforeClose = hadBlank
-	for k, tok := range s.starts {
-		t.slotOf[tok] = s.slots[k]
-		t.blankOf[tok] = s.blankBefore[k]
-	}
 	if openTok >= 0 {
 		t.scopes[openTok] = s
 	}

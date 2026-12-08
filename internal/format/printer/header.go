@@ -5,8 +5,6 @@ import (
 	"cmp"
 	"slices"
 
-	"github.com/easyp-tech/easyprotoc/lexer"
-
 	"github.com/easyp-tech/easyp/internal/format/syntax"
 )
 
@@ -15,22 +13,30 @@ import (
 // package, imports, file options, then everything else in source order.
 // Imports are sorted by path with `import option` last, options by name with
 // plain names before extensions; the sort is stable, so duplicates keep their
-// source order.
-func canonicalOrder(f *syntax.File) []syntax.Decl {
-	sorted := slices.Clone(f.Decls)
-	slices.SortStableFunc(sorted, func(a, b syntax.Decl) int {
+// source order. srcIdx[i] is the source index of decls[i].
+func canonicalOrder(f *syntax.File) (decls []syntax.Decl, srcIdx []int) {
+	srcIdx = make([]int, len(f.Decls))
+	for i := range srcIdx {
+		srcIdx[i] = i
+	}
+	slices.SortStableFunc(srcIdx, func(i, j int) int {
+		a, b := &f.Decls[i], &f.Decls[j]
 		if c := cmp.Compare(rank(a.Kind), rank(b.Kind)); c != 0 {
 			return c
 		}
 		switch a.Kind {
 		case syntax.DeclImport:
-			return compareImports(f, &a, &b)
+			return compareImports(f, a, b)
 		case syntax.DeclOption:
-			return bytes.Compare(optionSortName(f, &a), optionSortName(f, &b))
+			return bytes.Compare(optionSortName(f, a), optionSortName(f, b))
 		}
 		return 0
 	})
-	return sorted
+	decls = make([]syntax.Decl, len(srcIdx))
+	for i, src := range srcIdx {
+		decls[i] = f.Decls[src]
+	}
+	return decls, srcIdx
 }
 
 // compareImports orders non-option imports before `import option` ones, then
@@ -42,27 +48,23 @@ func compareImports(f *syntax.File, a, b *syntax.Decl) int {
 	return bytes.Compare(importPath(f, a), importPath(f, b))
 }
 
-// isImportOption returns 1 for an edition `import option` declaration and 0
-// for any other import, so that it compares after them.
+// isImportOption returns 1 for an `import option` declaration (any of its
+// modifiers is `option`, protocompile's DeclImport.IsOption) and 0 for any
+// other import, so that it compares after them.
 func isImportOption(f *syntax.File, d *syntax.Decl) int {
-	for i := d.Start + 1; i < d.End; i++ {
-		if !f.IsComment(i) {
-			if f.Is(i, "option") {
-				return 1
-			}
-			return 0
+	for _, m := range d.Header.Modifiers {
+		if f.Is(m, "option") {
+			return 1
 		}
 	}
 	return 0
 }
 
-// importPath returns the first string literal of an import declaration, or
-// nil when it has none.
+// importPath returns the text of the first token of the import path when it
+// is a literal (protocompile's importSortName), nil otherwise.
 func importPath(f *syntax.File, d *syntax.Decl) []byte {
-	for i := d.Start; i < d.End; i++ {
-		if f.Kind(i) == lexer.KindString {
-			return f.Text(i)
-		}
+	if v := d.Header.Value; v != nil && v.Kind == syntax.ExprLiteral {
+		return f.Text(v.Tok)
 	}
 	return nil
 }
@@ -89,7 +91,8 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 	}
 
 	name := []byte{'0'}
-	if f.Is(start, "(") {
+	if path := d.Header.Name; !path.IsZero() && path.Components[0].Ext != nil {
+		// isExtensionOption: the first component is parenthesized.
 		name[0] = '1'
 	}
 	tight := true

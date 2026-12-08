@@ -4,11 +4,17 @@
 // for byte. Comments are tokens that belong to no declaration: they sit
 // between or inside declaration token ranges and are reached through the
 // token stream.
+//
+// The parser is a port of protocompile's experimental parser at the
+// reference commit, including its error recovery, so that broken sources
+// produce the tree the reference buf formats; see parse.go and legalize.go.
 package syntax
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
+	"slices"
 
 	"github.com/easyp-tech/easyprotoc/lexer"
 )
@@ -35,37 +41,53 @@ const (
 	DeclDef
 	// DeclEmpty is a stray `;`.
 	DeclEmpty
+	// DeclBody is a `{ ... }` block without a definition in front of it.
+	DeclBody
 )
 
 // Decl is one declaration. Start and End delimit its tokens [Start, End),
 // including its body and terminating `;`, and never start or end with a
-// comment.
+// comment. Tokens the parser skipped as unexpected belong to no
+// declaration.
 type Decl struct {
 	Kind       DeclKind
 	Start, End int
-	// Body is the `{ ... }` block of a definition, nil when the declaration
-	// has none.
+	// Header is the typed form of the declaration, nil for DeclEmpty and
+	// DeclBody.
+	Header *Header
+	// Body is the `{ ... }` block of a definition or a DeclBody, nil when
+	// the declaration has none.
 	Body *Body
 }
 
 // Body is a `{ ... }` block with its nested declarations.
 type Body struct {
-	// Open and Close are the token indices of `{` and `}`.
+	// Open and Close are the token indices of `{` and `}`. The `}` of a
+	// body left unclosed is a zero-length token at the end of the file.
 	Open, Close int
 	Decls       []Decl
 }
 
 // File is a parsed source file.
 type File struct {
-	src   []byte
-	ts    *lexer.TokenStream
-	Decls []Decl
+	src []byte
+	ts  *lexer.TokenStream
+	// lines holds the byte offset of every line start.
+	lines []uint32
+	// match is the partner of every fused token pair: brackets, the angle
+	// brackets of map types and message literals, and the first and last
+	// string of adjacent strings; -1 otherwise.
+	match   []int32
+	errs    []Error
+	corrupt bool
+	Decls   []Decl
 }
 
 // Error is a syntax error at a 1-based line and byte column.
 type Error struct {
 	Line, Column int
 	Message      string
+	offset       uint32
 }
 
 // Error implements error.
@@ -73,20 +95,87 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("%d:%d: %s", e.Line, e.Column, e.Message)
 }
 
-// Parse lexes src and builds its declaration tree.
+// Parse lexes src and builds its declaration tree, recovering from syntax
+// errors like protocompile's parser does. The only error it returns is a
+// lexer failure (a file larger than 4 GiB); syntax errors are reported by
+// Errors and Corrupt.
 func Parse(src []byte) (*File, error) {
-	ts := lexer.NewTokenStream(len(src)/4, 64)
-	if err := lexer.Lex(src, ts); err != nil {
-		return nil, fmt.Errorf("Lex: %w", err)
-	}
-	f := &File{src: src, ts: ts}
-	p := parser{f: f}
-	decls, err := p.decls(false)
+	t, err := tokenize(src)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("tokenize: %w", err)
 	}
-	f.Decls = decls
+	f := &File{src: src, ts: t.out, match: t.match, lines: lineStarts(src)}
+	if len(f.match) != f.Len() {
+		f.match = slices.Repeat([]int32{-1}, f.Len())
+	}
+	f.fuseStrings()
+	p := &parser{f: f, errs: t.errs}
+	p.parseFile()
+	p.legalize()
+	f.finishErrors(p.errs)
 	return f, nil
+}
+
+func lineStarts(src []byte) []uint32 {
+	lines := []uint32{0}
+	for i, c := range src {
+		if c == '\n' {
+			lines = append(lines, uint32(i+1))
+		}
+	}
+	return lines
+}
+
+// Errors returns the syntax errors sorted by position, like buf prints them.
+func (f *File) Errors() []Error { return f.errs }
+
+// Corrupt reports whether some top-level definition is corrupt: protocompile
+// cannot interpret it as any kind of definition, and the reference buf
+// rejects the file instead of formatting it.
+func (f *File) Corrupt() bool { return f.corrupt }
+
+// Header returns the typed header of d, nil for DeclEmpty and DeclBody.
+func (f *File) Header(d *Decl) *Header { return d.Header }
+
+// fuseStrings pairs the first and last string of every run of adjacent
+// strings, skipping comments, like protocompile's lexer fuseStrings.
+func (f *File) fuseStrings() {
+	first, last := -1, -1
+	flush := func() {
+		if first >= 0 && last > first {
+			f.match[first], f.match[last] = int32(last), int32(first)
+		}
+		first, last = -1, -1
+	}
+	for i := range f.Len() {
+		switch {
+		case f.IsComment(i):
+		case f.Kind(i) == lexer.KindString:
+			if first < 0 {
+				first = i
+			}
+			last = i
+		default:
+			flush()
+		}
+	}
+	flush()
+}
+
+// finishErrors converts error offsets to positions and sorts the errors like
+// buf: by line, column and message, without duplicates.
+func (f *File) finishErrors(errs []Error) {
+	for i := range errs {
+		e := &errs[i]
+		line := lineOf(f.lines, e.offset)
+		e.Line, e.Column = line+1, int(e.offset-f.lines[line])+1
+	}
+	slices.SortStableFunc(errs, func(a, b Error) int {
+		return cmp.Or(cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column), cmp.Compare(a.Message, b.Message))
+	})
+	f.errs = slices.CompactFunc(errs, func(a, b Error) bool {
+		return a.Line == b.Line && a.Column == b.Column && a.Message == b.Message
+	})
 }
 
 // Len returns the number of tokens.
@@ -100,6 +189,15 @@ func (f *File) Text(i int) []byte {
 	start := f.ts.Starts[i]
 	return f.src[start : start+f.ts.Lens[i]]
 }
+
+// Span returns the byte range [start, end) of token i.
+func (f *File) Span(i int) (start, end int) {
+	return int(f.ts.Starts[i]), int(f.ts.Starts[i] + f.ts.Lens[i])
+}
+
+// Match returns the partner of a fused token (an open or close bracket, or
+// the first or last of adjacent strings), -1 for other tokens.
+func (f *File) Match(i int) int { return int(f.match[i]) }
 
 // Is reports whether token i is the punctuation or identifier s.
 func (f *File) Is(i int, s string) bool {
@@ -116,8 +214,16 @@ func (f *File) IsComment(i int) bool {
 	return k == lexer.KindLineComment || k == lexer.KindBlockComment
 }
 
-// Gap returns the whitespace before token i; Gap(Len()) is the whitespace
-// after the last token. The first gap includes a leading byte order mark.
+// IsSkippable reports whether the parser skips token i like whitespace: a
+// comment or an unrecognized byte run. Unrecognized runs are never printed.
+func (f *File) IsSkippable(i int) bool {
+	return f.IsComment(i) || f.Kind(i) == lexer.KindError
+}
+
+// Gap returns the bytes between token i-1 and token i: whitespace, and on
+// broken sources characters the lexer treats as whitespace; Gap(Len()) is
+// what follows the last token. The first gap includes a leading byte order
+// mark.
 func (f *File) Gap(i int) []byte {
 	var from uint32
 	if i > 0 {
@@ -132,7 +238,7 @@ func (f *File) Gap(i int) []byte {
 
 // Line returns the 0-based line of token i.
 func (f *File) Line(i int) int {
-	return lineOf(f.ts.Lines, f.ts.Starts[i])
+	return lineOf(f.lines, f.ts.Starts[i])
 }
 
 // Between returns the source bytes between the end of token i and the start
@@ -146,183 +252,15 @@ func (f *File) NewlinesBefore(i int) int {
 	return bytes.Count(f.Gap(i), []byte{'\n'})
 }
 
-// AppendSource appends the source reconstructed by walking the declaration
-// tree, emitting every token and gap in order, and returns the extended
-// buffer. It equals the parsed source byte for byte.
+// AppendSource appends the source reconstructed from the token stream,
+// emitting every token and gap in order, and returns the extended buffer.
+// It equals the parsed source byte for byte.
 func (f *File) AppendSource(dst []byte) []byte {
-	w := sourceWriter{f: f, dst: dst}
-	w.decls(f.Decls)
-	w.upTo(f.Len())
-	return append(w.dst, f.Gap(f.Len())...)
-}
-
-type sourceWriter struct {
-	f    *File
-	dst  []byte
-	next int
-}
-
-// upTo emits the tokens before end that no declaration owns (comments).
-func (w *sourceWriter) upTo(end int) {
-	for ; w.next < end; w.next++ {
-		w.token(w.next)
+	for i := range f.Len() {
+		dst = append(dst, f.Gap(i)...)
+		dst = append(dst, f.Text(i)...)
 	}
-}
-
-func (w *sourceWriter) token(i int) {
-	w.dst = append(w.dst, w.f.Gap(i)...)
-	w.dst = append(w.dst, w.f.Text(i)...)
-}
-
-func (w *sourceWriter) decls(decls []Decl) {
-	for _, d := range decls {
-		w.upTo(d.Start)
-		if d.Body == nil {
-			w.upTo(d.End)
-			continue
-		}
-		w.upTo(d.Body.Open + 1)
-		w.decls(d.Body.Decls)
-		w.upTo(d.End)
-	}
-}
-
-type parser struct {
-	f   *File
-	pos int
-}
-
-func (p *parser) skipComments() {
-	for p.pos < p.f.Len() && p.f.IsComment(p.pos) {
-		p.pos++
-	}
-}
-
-// decls parses declarations until EOF or, inside a body, until `}`.
-func (p *parser) decls(inBody bool) ([]Decl, error) {
-	var decls []Decl
-	for {
-		p.skipComments()
-		if p.pos >= p.f.Len() {
-			return decls, nil
-		}
-		if p.f.Is(p.pos, "}") {
-			if inBody {
-				return decls, nil
-			}
-			return nil, p.errorAt(p.pos, "unexpected `}`")
-		}
-		d, err := p.decl()
-		if err != nil {
-			return nil, err
-		}
-		decls = append(decls, d)
-	}
-}
-
-func (p *parser) decl() (Decl, error) {
-	f := p.f
-	d := Decl{Start: p.pos, Kind: p.kind(p.pos)}
-	if d.Kind == DeclEmpty {
-		p.pos++
-		d.End = p.pos
-		return d, nil
-	}
-	// depth counts brackets and literal braces; `;` and a body `{` only count
-	// at depth zero.
-	depth := 0
-	prev := -1
-	for ; p.pos < f.Len(); p.pos++ {
-		i := p.pos
-		if f.IsComment(i) {
-			continue
-		}
-		if f.Kind(i) == lexer.KindError {
-			return d, p.errorAt(i, fmt.Sprintf("unexpected %q", f.Text(i)))
-		}
-		switch {
-		case f.Is(i, "(") || f.Is(i, "[") || f.Is(i, "<"):
-			// `<` opens a map type or an angle message literal, whose
-			// fields may be separated by `;`.
-			depth++
-		case f.Is(i, ")") || f.Is(i, "]") || f.Is(i, ">") && depth > 0:
-			depth--
-		case f.Is(i, "{") && (depth > 0 || f.Is(prev, "=") || f.Is(prev, ":")):
-			depth++
-		case f.Is(i, "{"):
-			body, err := p.body()
-			if err != nil {
-				return d, err
-			}
-			d.Body = body
-			d.End = p.pos
-			return d, nil
-		case f.Is(i, "}"):
-			if depth == 0 {
-				return d, p.errorAt(i, "unexpected `}`")
-			}
-			depth--
-		case f.Is(i, ";") && depth == 0:
-			p.pos++
-			d.End = p.pos
-			return d, nil
-		}
-		prev = i
-	}
-	return d, p.errorAt(d.Start, "declaration is not terminated")
-}
-
-// body parses `{ decls }` starting at `{` and leaves pos after `}`.
-func (p *parser) body() (*Body, error) {
-	b := &Body{Open: p.pos}
-	p.pos++
-	decls, err := p.decls(true)
-	if err != nil {
-		return nil, err
-	}
-	if p.pos >= p.f.Len() {
-		return nil, p.errorAt(b.Open, "body is not closed")
-	}
-	b.Decls = decls
-	b.Close = p.pos
-	p.pos++
-	return b, nil
-}
-
-func (p *parser) kind(i int) DeclKind {
-	f := p.f
-	if f.Is(i, ";") {
-		return DeclEmpty
-	}
-	next := i + 1
-	for next < f.Len() && f.IsComment(next) {
-		next++
-	}
-	switch {
-	case f.Is(i, "syntax") && f.Is(next, "="):
-		return DeclSyntax
-	case f.Is(i, "edition") && f.Is(next, "="):
-		return DeclEdition
-	case f.Is(i, "package"):
-		return DeclPackage
-	case f.Is(i, "import"):
-		return DeclImport
-	case f.Is(i, "option"):
-		return DeclOption
-	case f.Is(i, "reserved") || f.Is(i, "extensions"):
-		return DeclRange
-	}
-	return DeclDef
-}
-
-func (p *parser) errorAt(i int, msg string) error {
-	offset := p.f.ts.Starts[i]
-	line := lineOf(p.f.ts.Lines, offset)
-	return &Error{
-		Line:    line + 1,
-		Column:  int(offset-p.f.ts.Lines[line]) + 1,
-		Message: msg,
-	}
+	return append(dst, f.Gap(f.Len())...)
 }
 
 // lineOf returns the 0-based line containing offset.

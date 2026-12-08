@@ -212,21 +212,29 @@ func (p *printer) printArray(e *syntax.Expr, gap gapStyle) {
 }
 
 func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
-	if e.Close < 0 {
-		return
-	}
 	outerLineToBlock := p.ctx.lineToBlock
 	defer p.ctx.with(lineToBlock(false), indentExpr(false))()
 
 	openTok, closeTok := e.Tok, e.Close
+	// `<...>` prints as `{...}`; an unclosed `{` keeps its zero-length
+	// close. An unclosed `<` is not fused: like protocompile, it is its own
+	// close token and prints as is.
+	openText, closeText := braceOpen, braceClose
+	switch {
+	case closeTok < 0:
+		closeTok = openTok
+		openText, closeText = p.f.Text(openTok), p.f.Text(openTok)
+	case !p.f.Is(openTok, "<"):
+		closeText = p.f.Text(closeTok)
+	}
 	slots := p.tr.scope(openTok)
 	n := len(e.Elems)
 	hasComments := slots.hasComments() || p.scopeHasAttachedComments(openTok)
 
 	if n == 0 && !hasComments {
-		p.printTokenAs(openTok, gap, braceOpen)
+		p.printTokenAs(openTok, gap, openText)
 		restoreClose := p.ctx.with(closeTrailingMods(outerLineToBlock)...)
-		p.printTokenAs(closeTok, gapNone, braceClose)
+		p.printTokenAs(closeTok, gapNone, closeText)
 		restoreClose()
 		return
 	}
@@ -237,7 +245,7 @@ func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
 	}
 	if !hasComments && !literalShouldBreak(n, values) {
 		// Fields have no separator: the softline suffices.
-		p.printTokenAs(openTok, gap, braceOpen)
+		p.printTokenAs(openTok, gap, openText)
 		p.group(func() {
 			p.indent(func() {
 				p.softbreak()
@@ -255,7 +263,7 @@ func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
 			p.softbreak()
 		})
 		restoreClose := p.ctx.with(closeTrailingMods(outerLineToBlock)...)
-		p.printTokenAs(closeTok, gapNone, braceClose)
+		p.printTokenAs(closeTok, gapNone, closeText)
 		restoreClose()
 		return
 	}
@@ -269,9 +277,9 @@ func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
 	if len(openTrailing) > 0 {
 		p.appendPending(p.tr.leading(openTok))
 		p.emitTrivia(gap)
-		p.w.text(braceOpen)
+		p.w.text(openText)
 	} else {
-		p.printTokenAs(openTok, gap, braceOpen)
+		p.printTokenAs(openTok, gap, openText)
 	}
 	p.indent(func() {
 		if len(openTrailing) > 0 {
@@ -315,7 +323,7 @@ func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
 	})
 
 	restoreClose := p.ctx.with(closeTrailingMods(outerLineToBlock)...)
-	p.emitCloseTok(closeTok, braceClose, closeComments)
+	p.emitCloseTok(closeTok, closeText, closeComments)
 	restoreClose()
 }
 
@@ -496,6 +504,12 @@ func (p *printer) printType(t *syntax.Type, gap gapStyle) {
 			p.printType(&args.Types[i], argGap)
 		}
 		p.emitRemainingTrivia(slots, len(args.Types))
-		p.printToken(args.Close, gapPreserve)
+		// An unclosed `<` is its own close token, like protocompile's
+		// unfused angle brackets.
+		closeTok := args.Close
+		if closeTok < 0 {
+			closeTok = args.Open
+		}
+		p.printToken(closeTok, gapPreserve)
 	}
 }

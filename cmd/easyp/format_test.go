@@ -16,9 +16,9 @@ import (
 
 const formatCorpus = "../../internal/format/testdata/compat/simple"
 
-// brokenProto fails to parse, so formatting a skipped directory that contains
-// it would fail the command.
-const brokenProto = "message Broken {\n"
+// brokenProto is a file buf rejects (a message without a name), so
+// formatting a skipped directory that contains it would fail the command.
+const brokenProto = "message {\n"
 
 // writeFormatWorkspace lays out corpus inputs so that the output order
 // exercises buf's path ordering (`a-b/` < `a.` < `a/` < `a_`).
