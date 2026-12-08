@@ -135,11 +135,26 @@ func (p *printer) printToken(i int, gap gapStyle) {
 }
 
 // printTokenAs prints token i with replacement text, keeping its trivia.
+//
+// Like protocompile, a token the trivia walker never reached only gets its
+// gap, leaving pending comments for the next token, and a zero-length token
+// (the close of an unclosed bracket) leaves its leading comments pending.
 func (p *printer) printTokenAs(i int, gap gapStyle, text []byte) {
-	p.appendPending(p.tr.leading(i))
-	p.emitTrivia(gap)
-	p.w.text(text)
-	p.emitTrailing(p.tr.trailing(i))
+	indexed := p.tr.tokens[i].indexed
+	if indexed {
+		p.appendPending(p.tr.leading(i))
+	}
+	if len(text) > 0 {
+		if indexed {
+			p.emitTrivia(gap)
+		} else {
+			p.emitGap(gap)
+		}
+		p.w.text(text)
+	}
+	if indexed {
+		p.emitTrailing(p.tr.trailing(i))
+	}
 }
 
 // printTokenSplitTrailing prints token i without its trailing comments and
