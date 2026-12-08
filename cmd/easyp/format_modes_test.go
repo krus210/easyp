@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -35,6 +36,9 @@ type formatModeCase struct {
 	cwd   string
 	args  []string
 	stdin string
+	// noDiffProgram runs both commands with PATH set to an empty directory,
+	// so that no system diff is found.
+	noDiffProgram bool
 }
 
 type formatModeResult struct {
@@ -128,12 +132,25 @@ func normalizeRoot(s, root string) string {
 	return strings.ReplaceAll(s, root, rootPlaceholder)
 }
 
+// diffTimestamp matches the timestamp the system diff prints after the file
+// name in "--- " and "+++ " header lines; Apple and GNU diff format it
+// differently and it is the temporary file's modification time.
+var diffTimestamp = regexp.MustCompile(`(?m)^((?:---|\+\+\+) [^\t\n]*)\t[^\n]*$`)
+
+// normalizeStdout replaces the root and diff header timestamps.
+func normalizeStdout(s, root string) string {
+	return diffTimestamp.ReplaceAllString(normalizeRoot(s, root), "$1\t<timestamp>")
+}
+
 func runBufFormatCase(t *testing.T, tc formatModeCase) formatModeResult {
 	t.Helper()
 	root := layoutFormatCase(t, tc)
 	cmd := exec.CommandContext(t.Context(), reference.Buf(t), append([]string{"format"}, caseArgs(tc, root)...)...)
 	cmd.Dir = filepath.Join(root, filepath.FromSlash(tc.cwd))
 	cmd.Stdin = strings.NewReader(tc.stdin)
+	if tc.noDiffProgram {
+		cmd.Env = append(os.Environ(), "PATH="+t.TempDir())
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -145,7 +162,7 @@ func runBufFormatCase(t *testing.T, tc formatModeCase) formatModeResult {
 	}
 	return formatModeResult{
 		code:   bufExitCode(code),
-		stdout: normalizeRoot(stdout.String(), root),
+		stdout: normalizeStdout(stdout.String(), root),
 		stderr: normalizeRoot(bufFailure(stderr.String()), root),
 		tree:   snapshotTree(t, root),
 	}
@@ -164,12 +181,15 @@ func runEasypFormatCase(t *testing.T, tc formatModeCase) formatModeResult {
 	t.Helper()
 	root := layoutFormatCase(t, tc)
 	t.Chdir(filepath.Join(root, filepath.FromSlash(tc.cwd)))
+	if tc.noDiffProgram {
+		t.Setenv("PATH", t.TempDir())
+	}
 	var stdout, stderr bytes.Buffer
 	args := append([]string{"easyp", "format"}, caseArgs(tc, root)...)
 	code := runCLIWithIO(t.Context(), args, strings.NewReader(tc.stdin), &stdout, &stderr)
 	return formatModeResult{
 		code:   code,
-		stdout: normalizeRoot(stdout.String(), root),
+		stdout: normalizeStdout(stdout.String(), root),
 		stderr: normalizeRoot(stderr.String(), root),
 		tree:   snapshotTree(t, root),
 	}

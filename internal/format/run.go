@@ -2,6 +2,7 @@ package format
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,10 @@ type Options struct {
 	ExcludePaths []string
 	// DisableSymlinks stops following symlinks while selecting files.
 	DisableSymlinks bool
+	// Diff prints a unified diff of every changed file to Stdout like buf
+	// format -d, using the system diff. Alone it prints nothing else; with
+	// Write or a non-stdout Output those results are written as well.
+	Diff bool
 	// Write rewrites changed files in place.
 	Write bool
 	// Output is "" or "-" for Stdout, a path with the .proto extension for a
@@ -63,9 +68,9 @@ func failuref(format string, args ...any) error {
 
 // Run formats the selected files and writes them where Options says. Nothing
 // is written unless every file formats.
-func Run(opts Options) error {
+func Run(ctx context.Context, opts Options) error {
 	if opts.StdinFilepath != "" {
-		return runStdin(opts)
+		return runStdin(ctx, opts)
 	}
 	if opts.Write && !isStdout(opts.Output) {
 		return failuref("cannot use --output when using --write")
@@ -74,23 +79,33 @@ func Run(opts Options) error {
 	if err != nil {
 		return fmt.Errorf("selectFiles: %w", err)
 	}
+	sources := make([][]byte, len(files))
 	formatted := make([][]byte, len(files))
 	var changed []int
 	for i, file := range files {
-		src, err := os.ReadFile(file.path)
+		sources[i], err = os.ReadFile(file.path)
 		if err != nil {
 			return fmt.Errorf("ReadFile: %w", err)
 		}
-		formatted[i], err = Source(src)
+		formatted[i], err = Source(sources[i])
 		if err != nil {
 			return fmt.Errorf("%s: %w", file.display, err)
 		}
-		if !bytes.Equal(src, formatted[i]) {
+		if !bytes.Equal(sources[i], formatted[i]) {
 			changed = append(changed, i)
 		}
 	}
 
+	if opts.Diff {
+		for _, i := range changed {
+			if err := writeDiff(ctx, opts.Stdout, sources[i], formatted[i], files[i].display); err != nil {
+				return err
+			}
+		}
+	}
 	switch {
+	case opts.Diff && !opts.Write && isStdout(opts.Output):
+		// Like buf, -d alone prints only the diff.
 	case opts.Write:
 		for _, i := range changed {
 			if err := writeFile(files[i].path, formatted[i]); err != nil {
@@ -116,7 +131,7 @@ func Run(opts Options) error {
 	return nil
 }
 
-func runStdin(opts Options) error {
+func runStdin(ctx context.Context, opts Options) error {
 	switch {
 	case opts.Path != "":
 		return failuref("cannot specify an input when using --stdin-filepath")
@@ -140,11 +155,27 @@ func runStdin(opts Options) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", opts.StdinFilepath, err)
 	}
-	if _, err := opts.Stdout.Write(formatted); err != nil {
+	if opts.Diff {
+		if err := writeDiff(ctx, opts.Stdout, src, formatted, opts.StdinFilepath); err != nil {
+			return err
+		}
+	} else if _, err := opts.Stdout.Write(formatted); err != nil {
 		return fmt.Errorf("Write: %w", err)
 	}
 	if opts.ExitCode && !bytes.Equal(src, formatted) {
 		return ErrUnformatted
+	}
+	return nil
+}
+
+// writeDiff prints the diff of one file; a *Failure is returned unwrapped.
+func writeDiff(ctx context.Context, w io.Writer, orig, formatted []byte, name string) error {
+	diff, err := unifiedDiff(ctx, orig, formatted, name)
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(diff); err != nil {
+		return fmt.Errorf("Write: %w", err)
 	}
 	return nil
 }

@@ -16,6 +16,12 @@ type Format struct{}
 var _ Handler = (*Format)(nil)
 
 var (
+	flagFormatDiff = &cli.BoolFlag{
+		Name:    "diff",
+		Aliases: []string{"d"},
+		Usage: "print a unified diff of the changes instead of the formatted files (needs a diff program in PATH); " +
+			"with --write or --output the files are written as well",
+	}
 	flagFormatWrite = &cli.BoolFlag{
 		Name:    "write",
 		Aliases: []string{"w"},
@@ -63,6 +69,7 @@ func (f Format) Command() *cli.Command {
 			"Flags go before the path. No protobuf.mod, protobuf.lock or network access is needed.",
 		Action: f.Action,
 		Flags: []cli.Flag{
+			flagFormatDiff,
 			flagFormatWrite,
 			flagFormatOutput,
 			flagFormatExitCode,
@@ -83,12 +90,13 @@ func (f Format) Action(ctx *cli.Context) error {
 	if err != nil {
 		return fmt.Errorf("Getwd: %w", err)
 	}
-	err = format.Run(format.Options{
+	err = format.Run(ctx.Context, format.Options{
 		Root:            root,
 		Path:            ctx.Args().First(),
 		Paths:           ctx.StringSlice(flagFormatPath.Name),
 		ExcludePaths:    ctx.StringSlice(flagFormatExcludePath.Name),
 		DisableSymlinks: ctx.Bool(flagFormatDisableSymlinks.Name),
+		Diff:            ctx.Bool(flagFormatDiff.Name),
 		Write:           ctx.Bool(flagFormatWrite.Name),
 		Output:          ctx.String(flagFormatOutput.Name),
 		ExitCode:        ctx.Bool(flagFormatExitCode.Name),
