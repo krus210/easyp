@@ -25,6 +25,7 @@ easyp
 ├── lint (l)                         Lint Protocol Buffer files
 ├── generate (g)                     Generate selected consumer projects
 ├── breaking                         Check API compatibility against Git
+├── format                           Format .proto files like buf format
 ├── get                              Add or promote a direct Git module requirement
 ├── mod (m)                          Manage protobuf.mod / protobuf.lock
 │   ├── download                     Install the exact locked dependencies
@@ -155,6 +156,44 @@ easyp --format json breaking --against HEAD~1
 Without an explicit <code>--against</code>, the effective policy's <code>breaking.baseline</code> wins, with an optional <code>git:</code> prefix removed; only an empty baseline falls back to <code>master</code>. Nonempty policy baselines accept a raw Git ref or <code>git:&lt;ref&gt;</code>, matching the CLI flag. The v0 <code>breaking_check.against_git_ref</code> YAML key is obsolete. Findings use lint's text/JSON formats.
 
 Current and baseline sources use their own module manifests and locks. Descendant policies and <code>breaking.ignore</code> are evaluated with policy ownership; ignore paths are relative to the policy file. Explicit FILE/PACKAGE/WIRE_JSON/WIRE profiles compare linked descriptors; omitted or empty categories default to FILE for v1 policies. See [breaking-profiles.md](config/breaking-profiles.md). <code>breaking.ignore_unstable</code> is supported. Section-scoped <code>extends</code> uses bounded local policies or verified consumer dependencies. See [internal/api/breaking_v1.go](../internal/api/breaking_v1.go), [breaking_scope.go](../internal/api/breaking_scope.go), and [breaking_ignore.go](../internal/api/breaking_ignore.go).
+
+### <code>easyp format [flags] [path]</code>
+
+Formats <code>.proto</code> files byte for byte like <code>buf format</code> of the reference version, except for the deviations below. The reference is buf v1.75.0 with protocompile commit <code>56248e8</code>, pinned with per-platform checksums in [internal/format/reference/reference.json](../internal/format/reference/reference.json); changing it is a dedicated change that regenerates the compatibility corpus (<code>task format:reference</code>). No configuration, <code>protobuf.mod</code>, <code>protobuf.lock</code> or network access is used; imports are not resolved. Flags come from [internal/api/format.go](../internal/api/format.go); the formatter is [internal/format](../internal/format).
+
+The path is a directory or a <code>.proto</code> file; without one, the working directory is formatted. Results go to stdout, concatenated in path order. Every selected file is formatted before anything is written, so a failure leaves all files untouched and prints nothing to stdout.
+
+| Flag | Type | Default | Meaning |
+|---|---|---|---|
+| <code>--diff</code>, <code>-d</code> | bool | <code>false</code> | Print a unified diff of the changed files instead of the formatted files; with <code>--write</code> or <code>--output</code> the files are written as well. Runs the system <code>diff -u</code>, like buf. |
+| <code>--write</code>, <code>-w</code> | bool | <code>false</code> | Rewrite changed files in place (mode 0644); already formatted files are not touched. Cannot be combined with <code>--output</code> other than <code>-</code>. |
+| <code>--output</code>, <code>-o</code> | string | <code>-</code> | <code>-</code> is stdout; a path ending in <code>.proto</code> receives all files concatenated; any other path is a directory that receives the files at their paths relative to the input. |
+| <code>--exit-code</code> | bool | <code>false</code> | Exit with 1 if any file was not already formatted; output is still produced. |
+| <code>--path</code> | string list | none | Limit a directory input to these files or directories, relative to the working directory; repeatable or comma-separated. |
+| <code>--exclude-path</code> | string list | none | Exclude these files or directories from a directory input; repeatable or comma-separated. |
+| <code>--disable-symlinks</code> | bool | <code>false</code> | Do not follow symlinks. |
+| <code>--stdin-filepath</code> | string | none | Format one file read from stdin; the path is used only in messages and diff headers and must end in <code>.proto</code>. Cannot be combined with a path argument, <code>--write</code>, <code>--output</code>, <code>--path</code> or <code>--exclude-path</code>. |
+
+~~~bash
+easyp format                      # print the formatted files of the current directory
+easyp format -w                   # rewrite unformatted files in place
+easyp format -d --exit-code api   # CI check: print a diff and exit 1 if anything changes
+easyp format --stdin-filepath a.proto < a.proto
+~~~
+
+Deviations from buf, all intentional:
+
+1. **File selection.** Without a path argument, <code>easyp_vendor</code>, <code>node_modules</code>, hidden directories and nested Git repositories are skipped, like in other EasyP commands, unless <code>--path</code> names them. An explicit path argument is walked exactly like buf walks it.
+2. **No source loss.** buf ≥ v1.71.0 drops code from some files with syntax errors and still exits 0, for example the body of <code>mesage Bad { ... }</code>. When the formatted output of a file with syntax errors lacks an identifier, keyword, number or string of the input, EasyP prints <code>Failure: path:line:col:formatting would drop "x" after a syntax error; fix the syntax error first</code> at the first lost token and exits 2. Otherwise it prints what buf prints.
+3. **Parse error text.** On files buf rejects, EasyP prints one line <code>Failure: path:line:col:message</code> with buf's position of the first error (byte columns) and its own message text; buf prints every diagnostic. As in buf, if any file fails, nothing is printed or written for the other files.
+4. **Exit codes.** EasyP's contract below: 0 success, 1 for unformatted files under <code>--exit-code</code> (buf: 100), 2 for parse and other errors (buf: 1), 130 on interrupt.
+5. **Diff program.** buf runs the system <code>diff</code> in every mode and fails on unformatted files when none is in <code>PATH</code>; EasyP needs it only for <code>-d</code> and only when a file changes. Without it, <code>-d</code> fails with <code>Failure: exec: "diff": executable file not found in $PATH</code> (<code>%PATH%</code> on Windows; buf's message) and exit 2. On Windows <code>-d</code> also needs a <code>diff</code> in <code>PATH</code>, for example from Git for Windows.
+
+Other known differences: flags must precede the path argument (<code>easyp format -w api</code>, not <code>easyp format api -w</code>, which fails with <code>format accepts at most one path, got 2</code>), because <code>urfave/cli/v2</code> stops parsing flags at the first argument; buf's usage text is not printed before argument errors; buf configuration files (<code>buf.yaml</code>, <code>buf.work.yaml</code>) are ignored; <code>-d</code> headers carry the timestamps of temporary files in the platform <code>diff</code> format, as in buf. BSR modules, Git and archive inputs, <code>--config</code>, <code>--deprecate</code> and <code>--error-format</code> are not supported.
+
+EasyP also reproduces two buf quirks byte for byte: buf is not idempotent on option names written with spaces or comments (<code>option ( foo . baz ) = 2;</code> sorts by one key and prints another, so a second run reorders the options), and buf drops a comment on its own line before an omitted <code>,</code> separator in a message literal.
+
+Compatibility is enforced by tests against the pinned buf binary (corpus in [internal/format/testdata/compat](../internal/format/testdata/compat), CLI comparisons in [cmd/easyp](../cmd/easyp)). Performance is measured by [scripts/bench-format.sh](../scripts/bench-format.sh), not in CI; results are in [docs/benchmarks/format.md](../docs/benchmarks/format.md).
 
 ### <code>easyp get &lt;module&gt;[@version|@tag|@commit]</code>
 
@@ -398,7 +437,7 @@ Current feature boundaries remain explicit: <code>inputs.packages</code> selects
 | Code | Current executable behavior |
 |---:|---|
 | 0 | Handler success, including clean check reports and a wizard confirmation declined without an input error. |
-| 1 | Check or inspection command succeeded operationally and reported findings or diagnostics: <code>lint</code> findings (including <code>COMPILE</code> remarks), <code>breaking</code> findings, invalid <code>validate-config</code> reports, or nonempty <code>ls-files</code> error collections. Output is already written to stdout (and text-mode <code>ls-files</code> diagnostics to stderr), so <code>main</code> exits silently without appending another stderr error line. |
+| 1 | Check or inspection command succeeded operationally and reported findings or diagnostics: <code>lint</code> findings (including <code>COMPILE</code> remarks), <code>breaking</code> findings, unformatted files under <code>format --exit-code</code>, invalid <code>validate-config</code> reports, or nonempty <code>ls-files</code> error collections. Output is already written to stdout (and text-mode <code>ls-files</code> diagnostics to stderr), so <code>main</code> exits silently without appending another stderr error line. |
 | 2 | Any operational, configuration, usage, input, or runtime error across all CLI commands: unknown/invalid flags, invalid or missing configuration, <code>--frozen</code> violations, missing imports (<code>*core.OpenImportFileError</code>), missing Git refs/repositories (<code>*core.GitRefNotFoundError</code>, <code>core.ErrRepositoryDoesNotExist</code>), proto syntax errors that abort parsing, module/cache/network/plugin failures, and I/O errors. |
 | 130 | Process interrupted by <code>SIGINT</code> or <code>SIGTERM</code> (context cancellation in <code>runCLI</code>). |
 

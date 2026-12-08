@@ -101,6 +101,9 @@ easyp lint
 
 # Check for breaking changes
 easyp breaking --against main
+
+# Format your proto files in place
+easyp format -w
 ```
 
 ## Usage
@@ -118,6 +121,7 @@ For comprehensive usage information, consult EasyP's [documentation](https://eas
 * [`easyp breaking`](https://easyp.tech/docs/cli/breaking-changes) - Breaking change detection
 * [`easyp mod`](https://easyp.tech/docs/cli/package-manager) - Package management
 * [`easyp generate`](https://easyp.tech/docs/cli/generator) - Code generation
+* `easyp format` - Format `.proto` files like `buf format` (see [Formatting](#formatting))
 * `easyp validate-config` - Validate `easyp.yaml`, `easyp.gen.yaml`, `protobuf.mod`, and `protobuf.lock` (JSON or text output)
 * Global flag: `--format, -f` / env `EASYP_FORMAT` (`text` or `json`) for commands that support formatted output
 
@@ -212,6 +216,26 @@ linters:
 breaking:
   baseline: main
 ```
+
+## Formatting
+
+`easyp format` prints `.proto` files formatted byte for byte like `buf format` of the reference version, buf v1.75.0 (protocompile `56248e8`). It needs no configuration or network access and does not resolve imports. Flags go before the path.
+
+```sh
+easyp format                     # print the formatted files of the current directory
+easyp format -w                  # rewrite unformatted files in place
+easyp format -d --exit-code api  # print a diff; exit 1 if anything is unformatted
+```
+
+Other flags match buf: `-o/--output`, `--path`, `--exclude-path`, `--disable-symlinks`, `--stdin-filepath`. Intentional differences from buf:
+
+1. Without a path, `easyp_vendor`, `node_modules`, hidden directories and nested Git repositories are skipped. An explicit path is formatted like buf does.
+2. A file with syntax errors whose formatted output would lose code (buf v1.71.0 and later drop it silently) fails instead of being formatted.
+3. Parse errors print `Failure: path:line:col:message` at buf's position of the first error; the message text is EasyP's own.
+4. Exit codes follow EasyP: 1 for unformatted files with `--exit-code` (buf: 100), 2 for errors (buf: 1).
+5. The system `diff` is needed only for `-d`; buf needs it in every mode.
+
+Like buf, `-d` runs the system `diff -u`. EasyP is faster than buf on a single file, on its own testdata and on googleapis; see [benchmarks](docs/benchmarks/format.md). The full contract is in [.spec/CLI.md](.spec/CLI.md#easyp-format-flags-path).
 
 ## Configuration validation
 
