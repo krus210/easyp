@@ -75,6 +75,12 @@ tasks:
     cmds:
       - go test -count=1 ./internal/format/reference ./internal/format -run '^(TestBufReturnsPinnedVersion|TestCorpusMatchesReference)$'
 
+  format:oracle:
+    desc: Compare easyp format with the protocompile oracle on the corpus (nested module; needs Go >= 1.26.7)
+    dir: internal/format/oracle
+    cmds:
+      - go test -count=1 ./...
+
   test:
     desc: Run Go tests with race detection and coverage
     preconditions:

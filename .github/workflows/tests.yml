@@ -80,6 +80,25 @@ jobs:
           docker run --rm --entrypoint /bin/sh easyp:ci-smoke -c 'easyp --version' | grep -Fx "easyp version v1.0.0-ci-smoke"
           docker run --rm --entrypoint /easyp easyp:ci-smoke --version | grep -Fx "easyp version v1.0.0-ci-smoke"
 
+  # The protocompile oracle is a nested module with its own Go version (the
+  # reference buf's protocompile needs a newer toolchain than EasyP), so it
+  # gets its own setup-go.
+  format-oracle:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: internal/format/oracle/go.mod
+          cache-dependency-path: internal/format/oracle/go.sum
+
+      - name: Compare with the protocompile oracle
+        working-directory: internal/format/oracle
+        run: go test -count=1 ./...
+
   macos:
     runs-on: macos-latest
     timeout-minutes: 30
