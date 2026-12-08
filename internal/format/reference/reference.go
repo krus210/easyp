@@ -102,7 +102,7 @@ func ensureBuf(ctx context.Context, pin BufPin) (string, error) {
 		return path, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("verify cached %s: %w", path, err)
+		return "", fmt.Errorf("verify: %w", err)
 	}
 	if err := download(ctx, pin.DownloadURL+asset.Name, dir, path, asset.SHA256); err != nil {
 		return "", fmt.Errorf("download: %w", err)
@@ -166,7 +166,7 @@ func download(ctx context.Context, url, dir, path, sha string) error {
 		return fmt.Errorf("Close: %w", err)
 	}
 	if err := verify(tmp.Name(), sha); err != nil {
-		return fmt.Errorf("verify %s: %w", url, err)
+		return fmt.Errorf("verify: %w", err)
 	}
 	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
 		return fmt.Errorf("Chmod: %w", err)
