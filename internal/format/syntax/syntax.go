@@ -130,6 +130,17 @@ func (f *File) Gap(i int) []byte {
 	return f.src[from:to]
 }
 
+// Line returns the 0-based line of token i.
+func (f *File) Line(i int) int {
+	return lineOf(f.ts.Lines, f.ts.Starts[i])
+}
+
+// Between returns the source bytes between the end of token i and the start
+// of token j, comments included.
+func (f *File) Between(i, j int) []byte {
+	return f.src[f.ts.Starts[i]+f.ts.Lens[i] : f.ts.Starts[j]]
+}
+
 // NewlinesBefore counts line breaks in the gap before token i.
 func (f *File) NewlinesBefore(i int) int {
 	return bytes.Count(f.Gap(i), []byte{'\n'})
