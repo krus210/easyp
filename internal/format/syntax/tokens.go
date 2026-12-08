@@ -39,11 +39,15 @@ type tokenizer struct {
 	base uint32
 	// match is the partner of every fused bracket, -1 otherwise.
 	match []int32
+	// unparsed reports a file protocompile does not lex at all because it
+	// is not UTF-8 text.
+	unparsed bool
 }
 
 func tokenize(src []byte) (*tokenizer, error) {
 	t := &tokenizer{src: src, out: lexer.NewTokenStream(len(src)/4, 0)}
 	if !t.prelude() {
+		t.unparsed = true
 		return t, nil
 	}
 	t.raw = lexer.NewTokenStream(len(src)/4, 64)

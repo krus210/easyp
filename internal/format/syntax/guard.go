@@ -29,6 +29,14 @@ func FirstLost(src, out []byte) *Error {
 		return nil
 	}
 	ts := srcTokens.out
+	if srcTokens.unparsed {
+		// protocompile sees no tokens in a file that is not UTF-8 text and
+		// buf prints it empty; its words are easyprotoc's.
+		ts = lexer.NewTokenStream(0, 0)
+		if err := lexer.Lex(src, ts); err != nil {
+			return nil
+		}
+	}
 	for i := range ts.Len() {
 		text, ok := word(src, ts, i)
 		if !ok {
