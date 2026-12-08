@@ -131,7 +131,6 @@ func span(src []byte, spans []oracle.Span, i int) string {
 // position is not observable. The protocompile message is kept as the
 // reason. An input that starts agreeing must be removed from the list.
 var unportedFirstErrors = map[string]string{
-	"broken/fuzz_braces_in_extension_name.proto":                       "missing option setting value",
 	"grammar/angle_semicolons.proto":                                   "cannot use `<...>` for message expression here",
 	"grammar/literals.proto":                                           "cannot use `<...>` for message expression here",
 	"upstream/protocompile/parser/def/2024.proto":                      "unexpected `export` modifier on message field",
@@ -145,7 +144,6 @@ var unportedFirstErrors = map[string]string{
 	"upstream/protocompile/parser/field/options.proto":                 "compact options cannot be empty",
 	"upstream/protocompile/parser/lists.proto":                         "unexpected array expression in option setting value",
 	"upstream/protocompile/parser/method/bad_type.proto":               "unexpected `optional` modifier in method signature",
-	"upstream/protocompile/parser/option/bad_path.proto":               "missing option setting path",
 	"upstream/protocompile/parser/option/cel_literals.proto":           "invalid digit in decimal integer literal",
 	"upstream/protocompile/parser/option/exotic_base.proto":            "unsupported base for integer literal",
 	"upstream/protocompile/parser/option/thousands.proto":              "integer literal contains underscores",

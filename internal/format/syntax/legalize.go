@@ -451,8 +451,22 @@ func (p *parser) legalizeDef(parent noun, inOneof bool, d *Decl) {
 		if h.Options != nil {
 			p.errorAt(h.Options.Open, "unexpected compact options")
 		}
+		p.legalizeOptionEntry(h, start)
 	case DefMethod:
 		p.legalizeMethod(d, start)
+	}
+}
+
+// legalizeOptionEntry ports the path and presence checks of protocompile's
+// legalizeOptionEntry; the value checks (legalizeValue) are not ported.
+func (p *parser) legalizeOptionEntry(h *Header, start int) {
+	if h.Name.IsZero() {
+		p.errorAt(start, "missing option setting path")
+		return
+	}
+	p.legalizePath(h.Name, pathOptions{allowExts: true})
+	if h.Value == nil {
+		p.errorAt(start, "missing option setting value")
 	}
 }
 
