@@ -31,12 +31,12 @@ it, because timings depend on the machine.
 
 ## Results
 
-Run on 2026-12-08. EasyP is built from `b1b718a` (the format code of this
-change; the `-dirty` suffix is the uncommitted benchmark script).
+Run on 2026-12-09 from a clean tree at `e5b7cf3`, where EasyP formats files
+in parallel, one worker per CPU.
 
 | | |
 |---|---|
-| easyp | v1.0.1-33-gb1b718a-dirty (easyp version v1.0.2-0.20261208193503-b1b718aaf116+modified) |
+| easyp | v1.0.1-73-ge5b7cf3 (easyp version v1.0.2-0.20261208210618-e5b7cf39ea1d) |
 | buf | 1.75.0 |
 | Go | go1.27.4 |
 | hyperfine | 2.0.0 |
@@ -48,9 +48,9 @@ change; the `-dirty` suffix is the uncommitted benchmark script).
 
 | Dataset | Files | buf median, ms | easyp median, ms | easyp / buf | buf mean ± σ, ms | easyp mean ± σ, ms | buf min–max, ms | easyp min–max, ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| http.proto | 1 | 31.4 | 21.5 | 0.685 | 31.9 ± 3.3 | 21.6 ± 0.3 | 28–37.7 | 21.2–22.2 |
-| testdata | 33 | 357.6 | 25.7 | 0.072 | 358.2 ± 9.4 | 26.1 ± 2 | 341.5–371.3 | 24.5–31 |
-| googleapis | 7450 | 84728.4 | 2054.5 | 0.024 | 85090.8 ± 4517.2 | 2066.4 ± 53.5 | 79870.5–92052.7 | 1995.7–2144.7 |
+| http.proto | 1 | 29.2 | 22.3 | 0.764 | 29.9 ± 2 | 22.4 ± 0.6 | 27.6–33 | 21.6–23.1 |
+| testdata | 33 | 367.8 | 27.2 | 0.074 | 366.6 ± 10.5 | 27.4 ± 0.8 | 350.1–381 | 26.4–28.7 |
+| googleapis | 7450 | 80781.9 | 611.9 | 0.008 | 80705.5 ± 276.6 | 614.8 ± 16.3 | 80285.6–81057 | 589.4–643.7 |
 
 EasyP meets the contract on all three datasets.
 
@@ -71,6 +71,6 @@ warmup 3, 10 runs:
 
 | Dataset | buf mean ± σ | easyp mean ± σ |
 |---|---:|---:|
-| googleapis `google/`, already formatted | 2.126 s ± 0.082 s | 1.928 s ± 0.060 s |
+| googleapis `google/`, already formatted | 2.100 s ± 0.075 s | 0.539 s ± 0.016 s |
 
-EasyP stays about 9% faster when no file changes.
+EasyP is about 3.9 times faster when no file changes.
