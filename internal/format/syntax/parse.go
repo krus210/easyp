@@ -189,7 +189,7 @@ func (p *parser) parseFile() {
 	c := &cursor{f: p.f, pos: 0, end: p.f.Len()}
 	for !c.done() {
 		mark := c.pos
-		if d, ok := p.parseDecl(c, placeTopLevel); ok {
+		if d, ok := p.parseDecl(c, nounTopLevel); ok {
 			p.f.Decls = append(p.f.Decls, d)
 		}
 		if c.pos == mark {
@@ -199,23 +199,7 @@ func (p *parser) parseFile() {
 	}
 }
 
-// place is protocompile's taxa noun of the enclosing scope, as far as
-// parsing and legalization need it.
-type place uint8
-
-const (
-	placeTopLevel place = iota
-	placeMessage
-	placeEnum
-	placeService
-	placeExtend
-	placeField // the body of a group
-	placeOneof
-	placeMethod
-	placeDef // the body of any other definition
-)
-
-func (p *parser) parseDecl(c *cursor, in place) (Decl, bool) {
+func (p *parser) parseDecl(c *cursor, in noun) (Decl, bool) {
 	f := p.f
 	first := c.peek()
 	if first < 0 {
@@ -259,7 +243,7 @@ func (p *parser) parseDecl(c *cursor, in place) (Decl, bool) {
 
 	next := c.peek()
 	switch {
-	case (f.Is(kw, "syntax") || f.Is(kw, "edition")) && in == placeTopLevel:
+	case (f.Is(kw, "syntax") || f.Is(kw, "edition")) && in == nounTopLevel:
 		h := &Header{Keyword: kw, Returns: -1, Eq: -1, Semi: -1}
 		kind := DeclSyntax
 		if f.Is(kw, "edition") {
@@ -285,7 +269,7 @@ func (p *parser) parseDecl(c *cursor, in place) (Decl, bool) {
 		}
 		return p.finishDecl(kind, h, kw), true
 
-	case f.Is(kw, "package") && in == placeTopLevel:
+	case f.Is(kw, "package") && in == nounTopLevel:
 		h := &Header{Keyword: kw, Name: path, Returns: -1, Eq: -1, Semi: -1}
 		if c.done() && path.IsZero() {
 			p.errorAtOffset(c.clone().seekToEnd(), "unexpected end of file")
@@ -300,7 +284,7 @@ func (p *parser) parseDecl(c *cursor, in place) (Decl, bool) {
 		return p.finishDecl(DeclPackage, h, kw), true
 
 	case f.Is(kw, "import") &&
-		(in == placeTopLevel || f.pathAsIdent(path) < 0 || f.isString(next)) &&
+		(in == nounTopLevel || f.pathAsIdent(path) < 0 || f.isString(next)) &&
 		!f.Is(next, "="):
 		h := &Header{Keyword: kw, Returns: -1, Eq: -1, Semi: -1}
 		for id := f.pathAsIdent(path); id >= 0 && f.isModifier(id); id = f.pathAsIdent(path) {
@@ -344,7 +328,7 @@ func (p *parser) finishDecl(kind DeclKind, h *Header, start int) Decl {
 	return Decl{Kind: kind, Start: start, End: p.f.headerEnd(h, start) + 1, Header: h}
 }
 
-func (p *parser) parseBody(braces int, in place, d Decl) Decl {
+func (p *parser) parseBody(braces int, in noun, d Decl) Decl {
 	c := (&cursor{f: p.f}).children(braces)
 	body := &Body{Open: braces, Close: int(p.f.match[braces])}
 	for !c.done() {
@@ -586,7 +570,7 @@ type defParser struct {
 	p  *parser
 	c  *cursor
 	kw int
-	in place
+	in noun
 	h  *Header
 	// inputs, outputs and braces are the first fused token of each kind.
 	inputs, outputs, braces int
@@ -744,7 +728,7 @@ func (d *defParser) parse() Decl {
 	}
 
 	h := d.h
-	if d.in == placeEnum {
+	if d.in == nounEnum {
 		if h.Type != nil && h.Type.Kind == TypePath && h.Name.IsZero() && d.braces < 0 {
 			h.Name = h.Type.Path
 			h.Type = nil
@@ -766,26 +750,26 @@ func (d *defParser) parse() Decl {
 	decl := Decl{Kind: DeclDef, Start: start, Header: h}
 	h.hasBody = d.braces >= 0
 	if d.braces >= 0 {
-		in := placeDef
+		in := nounDef
 		kw := ""
 		if d.kw >= 0 {
 			kw = string(f.Text(d.kw))
 		}
 		switch kw {
 		case "message":
-			in = placeMessage
+			in = nounMessage
 		case "enum":
-			in = placeEnum
+			in = nounEnum
 		case "service":
-			in = placeService
+			in = nounService
 		case "extend":
-			in = placeExtend
+			in = nounExtend
 		case "group":
-			in = placeField
+			in = nounField
 		case "oneof":
-			in = placeOneof
+			in = nounOneof
 		case "rpc":
-			in = placeMethod
+			in = nounMethod
 		}
 		decl = p.parseBody(d.braces, in, decl)
 		if start < 0 {

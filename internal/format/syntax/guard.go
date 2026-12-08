@@ -68,7 +68,6 @@ func FirstLost(src, out []byte) (*Error, error) {
 	return nil, nil
 }
 
-
 // words returns the words of token i: an identifier, number or string. A
 // string with a prefix is its prefix and its quoted part, because buf
 // prints path components tightly and `x "a"` comes out as the prefixed

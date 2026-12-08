@@ -15,21 +15,26 @@ import (
 // checks that never come first in a rejected file are left out. The oracle
 // tests compare the result with protocompile on every broken corpus file.
 
-// noun is protocompile's taxa noun for a scope or a definition.
+// noun is protocompile's taxa noun for a scope or a definition: the scope a
+// declaration is parsed in and what legalization checks it against.
 type noun uint8
 
 const (
-	nounTopLevel noun = iota
+	_ noun = iota
+	nounTopLevel
 	nounMessage
 	nounEnum
 	nounService
 	nounExtend
+	// nounField is a field, and the body of a group while parsing.
 	nounField
 	nounOneof
 	nounGroup
 	nounEnumValue
 	nounMethod
 	nounOption
+	// nounDef is the body of any other definition while parsing.
+	nounDef
 )
 
 // validDefParents is protocompile's validDefParents table.
@@ -57,6 +62,7 @@ var defNouns = map[DefKind]noun{
 	DefEnumValue: nounEnumValue,
 	DefMethod:    nounMethod,
 	DefOption:    nounOption,
+	DefInvalid:   nounDef,
 }
 
 // syntaxMode is protocompile's syntax.Syntax: the values of
