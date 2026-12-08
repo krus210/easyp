@@ -105,16 +105,26 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 			tight = false
 			break
 		}
+		m := f.Match(i)
+		if !f.Is(i, "(") || m < 0 {
+			continue
+		}
+		// Empty parentheses hold no extension name, so nothing inside
+		// them is checked and they are kept as written, spaces included.
 		// Unclosed parentheses around a name do not tightly wrap it, so
-		// the path is not canonical. Empty ones hold no extension name
-		// and are kept as written.
-		if m := f.Match(i); f.Is(i, "(") && m > i+1 && len(f.Text(m)) == 0 {
+		// the path is not canonical.
+		switch {
+		case onlyTrivia(f, i+1, m):
+			i = m
+		case len(f.Text(m)) == 0:
 			tight = false
-			break
 		}
 	}
 	if tight {
 		for i := start; i < end; i++ {
+			if i > start {
+				name = append(name, f.Gap(i)...)
+			}
 			name = append(name, f.Text(i)...)
 		}
 		return name
@@ -140,6 +150,17 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 func wellFormed(path syntax.Path) bool {
 	for i, c := range path.Components {
 		if c.Name < 0 || i > 0 && c.Sep < 0 || c.Ext != nil && !wellFormed(*c.Ext) {
+			return false
+		}
+	}
+	return true
+}
+
+// onlyTrivia reports whether the tokens from start to end, exclusive, are
+// all comments or unrecognized bytes.
+func onlyTrivia(f *syntax.File, start, end int) bool {
+	for i := start; i < end; i++ {
+		if !f.IsComment(i) && !unrecognized(f, i) {
 			return false
 		}
 	}
