@@ -150,6 +150,9 @@ func (p *printer) emitTrivia(gap gapStyle) {
 			}
 			continue
 		}
+		if it.unrec {
+			continue
+		}
 
 		hadSpace := hasNonNewlineSpace || newlineRun > 0
 		fg := inheritGap(firstGap, hadSpace)
@@ -211,7 +214,7 @@ func (p *printer) emitTrivia(gap gapStyle) {
 // emitTrailing emits the trailing comments of a token.
 func (p *printer) emitTrailing(trailing []item) {
 	for _, it := range trailing {
-		if it.isSpace() {
+		if it.isSpace() || it.unrec {
 			continue
 		}
 		isLine := isLineComment(it.text)

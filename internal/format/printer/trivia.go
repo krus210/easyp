@@ -17,9 +17,13 @@ import (
 // a code token, a comment, or whitespace. Whitespace is split like
 // protocompile does: a run without line breaks, or a single "\n".
 type item struct {
-	// tok is the token index of a code token or comment, -1 for whitespace.
+	// tok is the token index of a code token, comment or unrecognized
+	// run, -1 for whitespace.
 	tok  int32
 	text []byte
+	// unrec marks a run of unrecognized bytes: skippable like whitespace
+	// and comments, never printed, but it ends a trailing comment run.
+	unrec bool
 }
 
 func (it item) isSpace() bool   { return it.tok < 0 }
@@ -133,15 +137,11 @@ func (t *trivia) split() {
 		}
 		appendSpace(gap)
 		t.itemOf[i] = int32(len(t.items))
-		if f.Kind(i) == lexer.KindError {
-			// Unrecognized bytes are skipped like whitespace and never
-			// printed; a zero-length closing token at EOF is an item so
-			// its bracket has a partner.
-			if len(f.Text(i)) > 0 {
-				continue
-			}
-		}
-		t.items = append(t.items, item{tok: int32(i), text: f.Text(i)})
+		// Unrecognized bytes are skippable and never printed; a
+		// zero-length closing token at EOF is a code item so its
+		// bracket has a partner.
+		unrec := f.Kind(i) == lexer.KindError && len(f.Text(i)) > 0
+		t.items = append(t.items, item{tok: int32(i), text: f.Text(i), unrec: unrec})
 	}
 	appendSpace(f.Gap(f.Len()))
 }
@@ -185,7 +185,7 @@ func (t *trivia) isFused(idx int) bool {
 
 func hasComment(items []item) bool {
 	for _, it := range items {
-		if !it.isSpace() {
+		if !it.isSpace() && !it.unrec {
 			return true
 		}
 	}
@@ -262,7 +262,7 @@ func (w *walker) peek() int {
 	saved := w.pos
 	defer func() { w.pos = saved }()
 	for i := w.next(); i >= 0; i = w.next() {
-		if it := w.t.items[i]; !it.isSpace() && !w.t.isComment(it) {
+		if it := w.t.items[i]; !it.isSpace() && !it.unrec && !w.t.isComment(it) {
 			return i
 		}
 	}
@@ -271,7 +271,7 @@ func (w *walker) peek() int {
 
 func (w *walker) skippable(i int) bool {
 	it := w.t.items[i]
-	return it.isSpace() || w.t.isComment(it)
+	return it.isSpace() || it.unrec || w.t.isComment(it)
 }
 
 func (w *walker) isSeparator(mode scopeMode, i int) bool {
