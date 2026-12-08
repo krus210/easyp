@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/easyp-tech/easyprotoc/lexer"
+
 	"github.com/easyp-tech/easyp/internal/format/syntax"
 )
 
@@ -97,9 +99,9 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 		// name; empty parentheses are not an extension.
 		name[0] = '1'
 	}
-	tight := true
-	for i := start; i < end; i++ {
-		if i > start && (f.IsComment(i) || len(f.Gap(i)) > 0) {
+	tight := separated(d.Header.Name)
+	for i := start; tight && i < end; i++ {
+		if i > start && (f.IsComment(i) || len(f.Gap(i)) > 0) || unrecognized(f, i) {
 			tight = false
 			break
 		}
@@ -116,7 +118,7 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 		switch {
 		case tight:
 			name = append(name, f.Text(i)...)
-		case f.IsComment(i):
+		case f.IsComment(i), unrecognized(f, i):
 		case f.Is(i, "("):
 			depth++
 		case f.Is(i, ")"):
@@ -126,4 +128,22 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 		}
 	}
 	return name
+}
+
+// separated reports whether every component of path after the first, also
+// inside parentheses, follows a separator, as protocompile's
+// Path.isCanonical requires: `(00!)` is two components.
+func separated(path syntax.Path) bool {
+	for i, c := range path.Components {
+		if i > 0 && c.Sep < 0 || c.Ext != nil && !separated(*c.Ext) {
+			return false
+		}
+	}
+	return true
+}
+
+// unrecognized reports a run of bytes the lexer did not recognize: it is
+// skippable like a comment and never printed.
+func unrecognized(f *syntax.File, i int) bool {
+	return f.Kind(i) == lexer.KindError && len(f.Text(i)) > 0
 }
