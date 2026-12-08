@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -106,6 +107,61 @@ func TestFormatBinaryExitCodes(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestFormatInterruptedExits130 cancels the command context like SIGINT:
+// formatting stops, nothing is written and the exit code is 130, also for
+// -d, whose interrupted diff is no failure.
+func TestFormatInterruptedExits130(t *testing.T) {
+	for _, args := range [][]string{{"-w"}, {"-d"}, {"-d", "-w"}, {"--exit-code"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			dir := t.TempDir()
+			writeCLITestFile(t, dir, "a.proto", unformattedProto)
+			t.Chdir(dir)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var stdout, stderr bytes.Buffer
+
+			code := runCLIWithWriters(ctx, append([]string{"easyp", "format"}, args...), &stdout, &stderr)
+
+			assert.Equal(t, api.ExitCodeInterrupted, code)
+			assert.Empty(t, stdout.String())
+			assert.NotContains(t, stderr.String(), "Failure")
+			content, err := os.ReadFile(filepath.Join(dir, "a.proto"))
+			require.NoError(t, err)
+			assert.Equal(t, unformattedProto, string(content))
+		})
+	}
+}
+
+// Files are formatted in parallel, yet the first broken file in path order
+// is reported, the output keeps that order and nothing is written.
+func TestFormatManyFilesKeepsOrderAndReportsFirstFailure(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 64 {
+		writeCLITestFile(t, dir, fmt.Sprintf("f%02d.proto", i), fmt.Sprintf("syntax=\"proto3\";\nmessage M%d{}\n", i))
+	}
+	var want strings.Builder
+	for i := range 64 {
+		fmt.Fprintf(&want, "syntax = \"proto3\";\n\nmessage M%d {}\n", i)
+	}
+
+	code, stdout, stderr := runFormat(t, dir)
+
+	require.Equal(t, api.ExitCodeOK, code, stderr)
+	assert.Equal(t, want.String(), stdout)
+
+	writeCLITestFile(t, dir, "f50.proto", brokenProto)
+	writeCLITestFile(t, dir, "f20.proto", brokenProto)
+
+	code, stdout, stderr = runFormat(t, dir, "-w")
+
+	assert.Equal(t, api.ExitCodeError, code)
+	assert.Empty(t, stdout)
+	assert.True(t, strings.HasPrefix(stderr, "Failure: f20.proto:1:1:"), stderr)
+	content, err := os.ReadFile(filepath.Join(dir, "f00.proto"))
+	require.NoError(t, err)
+	assert.Equal(t, "syntax=\"proto3\";\nmessage M0{}\n", string(content))
 }
 
 func TestFormatInProcessExitCodes(t *testing.T) {

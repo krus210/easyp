@@ -45,6 +45,10 @@ func unifiedDiff(ctx context.Context, orig, formatted []byte, name string) ([]by
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	err = cmd.Run()
+	// An interrupt kills diff; that is no diff failure.
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, fmt.Errorf("Err: %w", ctxErr)
+	}
 	// diff exits with 1 when the files differ; like buf, any output counts.
 	if out.Len() > 0 {
 		return rewriteDiffHeader(out.Bytes(), filepath.ToSlash(name)), nil
@@ -61,12 +65,15 @@ func writeTemp(content []byte) (_ string, err error) {
 		return "", fmt.Errorf("CreateTemp: %w", err)
 	}
 	_, err = file.Write(content)
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
+	if err != nil {
+		err = fmt.Errorf("Write: %w", err)
+	}
+	if closeErr := file.Close(); closeErr != nil && err == nil {
+		err = fmt.Errorf("Close: %w", closeErr)
 	}
 	if err != nil {
 		_ = os.Remove(file.Name())
-		return "", fmt.Errorf("Write: %w", err)
+		return "", err
 	}
 	return file.Name(), nil
 }

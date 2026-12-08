@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,6 +58,30 @@ func TestFormatDiffMatchesBuf(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assertFormatLikeBuf(t, tc)
+		})
+	}
+}
+
+// TestFormatDiffHeaderUsesSlashes runs on every OS, Windows included, where
+// the paths of nested files are joined with backslashes: like buf, the -d
+// header names them with forward slashes.
+func TestFormatDiffHeaderUsesSlashes(t *testing.T) {
+	if _, err := exec.LookPath("diff"); err != nil {
+		t.Skip("no diff program in PATH")
+	}
+	for _, args := range [][]string{{"-d"}, {"-d", "a"}, {"-d", "a/b/x.proto"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			dir := t.TempDir()
+			writeCLITestFile(t, dir, "a/b/x.proto", unformattedProto)
+
+			code, stdout, stderr := runFormat(t, dir, args...)
+
+			require.Equal(t, api.ExitCodeOK, code, stderr)
+			lines := strings.SplitN(stdout, "\n", 4)
+			require.Len(t, lines, 4, stdout)
+			assert.Equal(t, "diff -u a/b/x.proto.orig a/b/x.proto", lines[0])
+			assert.True(t, strings.HasPrefix(lines[1], "--- a/b/x.proto.orig\t"), lines[1])
+			assert.True(t, strings.HasPrefix(lines[2], "+++ a/b/x.proto\t"), lines[2])
 		})
 	}
 }

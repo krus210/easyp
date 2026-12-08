@@ -9,6 +9,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
 
 	"github.com/easyp-tech/easyp/internal/format/syntax"
 )
@@ -45,7 +49,8 @@ type Options struct {
 	// StdinFilepath, when set, formats a single file read from Stdin and
 	// prints it to Stdout; the path is only used in messages.
 	StdinFilepath string
-	Stdin         io.Reader
+	// Stdin is the source read with StdinFilepath.
+	Stdin io.Reader
 	// Stdout receives the formatted files concatenated in path order.
 	Stdout io.Writer
 }
@@ -75,13 +80,26 @@ func sourceFailure(path string, err error) error {
 	if errors.As(err, &synErr) {
 		return failuref("%s:%d:%d:%s", path, synErr.Line, synErr.Column, synErr.Message)
 	}
-	return fmt.Errorf("%s: %w", path, err)
+	return fmt.Errorf("Source: %w", err)
+}
+
+// file is a selected file and what formatting made of it.
+type file struct {
+	selected
+	src []byte
+	// formatted is src itself when the file was already formatted.
+	formatted []byte
+}
+
+func (f *file) changed() bool {
+	return !bytes.Equal(f.src, f.formatted)
 }
 
 // Run formats the selected files and writes them where Options says. Nothing
 // is written unless every file formats: a file with syntax errors that buf
 // rejects, or whose formatting would lose source (see Source), fails the run
-// with a *Failure at its first error.
+// with a *Failure at its first error in path order. A cancelled ctx stops
+// the run before anything is written and returns its error.
 func Run(ctx context.Context, opts Options) error {
 	if opts.StdinFilepath != "" {
 		return runStdin(ctx, opts)
@@ -89,60 +107,131 @@ func Run(ctx context.Context, opts Options) error {
 	if opts.Write && !isStdout(opts.Output) {
 		return failuref("cannot use --output when using --write")
 	}
-	files, err := selectFiles(opts)
+	selected, err := selectFiles(opts)
 	if err != nil {
 		return fmt.Errorf("selectFiles: %w", err)
 	}
-	sources := make([][]byte, len(files))
-	formatted := make([][]byte, len(files))
-	var changed []int
-	for i, file := range files {
-		sources[i], err = os.ReadFile(file.path)
-		if err != nil {
-			return fmt.Errorf("ReadFile: %w", err)
-		}
-		formatted[i], err = Source(sources[i])
-		if err != nil {
-			return sourceFailure(file.display, err)
-		}
-		if !bytes.Equal(sources[i], formatted[i]) {
-			changed = append(changed, i)
-		}
+	files, err := formatFiles(ctx, selected)
+	if err != nil {
+		return fmt.Errorf("formatFiles: %w", err)
 	}
+	changed := slices.ContainsFunc(files, func(f file) bool { return f.changed() })
 
 	if opts.Diff {
-		for _, i := range changed {
-			if err := writeDiff(ctx, opts.Stdout, sources[i], formatted[i], files[i].display); err != nil {
-				return err
+		for i := range files {
+			if err := writeDiff(ctx, opts.Stdout, &files[i]); err != nil {
+				return fmt.Errorf("writeDiff: %w", err)
 			}
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("Err: %w", err)
 	}
 	switch {
 	case opts.Diff && !opts.Write && isStdout(opts.Output):
 		// Like buf, -d alone prints only the diff.
 	case opts.Write:
-		for _, i := range changed {
-			if err := writeFile(files[i].path, formatted[i]); err != nil {
+		for _, f := range files {
+			if !f.changed() {
+				continue
+			}
+			if err := writeFile(f.path, f.formatted); err != nil {
 				return fmt.Errorf("writeFile: %w", err)
 			}
 		}
 	case isStdout(opts.Output):
-		if _, err := opts.Stdout.Write(bytes.Join(formatted, nil)); err != nil {
+		if _, err := opts.Stdout.Write(joinFormatted(files)); err != nil {
 			return fmt.Errorf("Write: %w", err)
 		}
 	case filepath.Ext(opts.Output) == ".proto":
-		if err := writeFile(resolve(opts.Root, opts.Output), bytes.Join(formatted, nil)); err != nil {
+		if err := writeFile(resolve(opts.Root, opts.Output), joinFormatted(files)); err != nil {
 			return fmt.Errorf("writeFile: %w", err)
 		}
 	default:
-		if err := writeDir(opts.Root, opts.Output, files, formatted); err != nil {
+		if err := writeDir(opts.Root, opts.Output, files); err != nil {
 			return fmt.Errorf("writeDir: %w", err)
 		}
 	}
-	if opts.ExitCode && len(changed) > 0 {
+	if opts.ExitCode && changed {
 		return ErrUnformatted
 	}
 	return nil
+}
+
+// formatFiles reads and formats the selected files in parallel, one worker
+// per CPU, each printing into a buffer it reuses: an already formatted file
+// costs no copy, a changed one a single copy of exactly its size. The files
+// keep their order. When files fail, the error of the first one in that
+// order is returned, as a sequential run would.
+func formatFiles(ctx context.Context, selected []selected) ([]file, error) {
+	files := make([]file, len(selected))
+	errs := make([]error, len(selected))
+	var next atomic.Int64
+	// failed is the lowest index of a file that failed; later files are
+	// not formatted any more.
+	var failed atomic.Int64
+	failed.Store(int64(len(selected)))
+	var wg sync.WaitGroup
+	for range min(runtime.GOMAXPROCS(0), len(selected)) {
+		wg.Go(func() {
+			var buf []byte
+			for ctx.Err() == nil {
+				i := next.Add(1) - 1
+				if i >= failed.Load() {
+					return
+				}
+				files[i].selected = selected[i]
+				buf, errs[i] = formatFile(&files[i], buf[:0])
+				for errs[i] != nil {
+					lowest := failed.Load()
+					if i >= lowest || failed.CompareAndSwap(lowest, i) {
+						break
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("Err: %w", err)
+	}
+	for _, err := range errs {
+		if err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
+}
+
+// formatFile reads and formats f, printing into buf, and returns buf for
+// reuse.
+func formatFile(f *file, buf []byte) ([]byte, error) {
+	src, err := os.ReadFile(f.path)
+	if err != nil {
+		return buf, fmt.Errorf("ReadFile: %w", err)
+	}
+	out, err := appendSource(buf, src)
+	if err != nil {
+		return buf, sourceFailure(f.display, err)
+	}
+	f.src, f.formatted = src, src
+	if !bytes.Equal(out, src) {
+		f.formatted = bytes.Clone(out)
+	}
+	return out, nil
+}
+
+// joinFormatted concatenates the formatted files in order.
+func joinFormatted(files []file) []byte {
+	size := 0
+	for _, f := range files {
+		size += len(f.formatted)
+	}
+	out := make([]byte, 0, size)
+	for _, f := range files {
+		out = append(out, f.formatted...)
+	}
+	return out
 }
 
 func runStdin(ctx context.Context, opts Options) error {
@@ -169,24 +258,28 @@ func runStdin(ctx context.Context, opts Options) error {
 	if err != nil {
 		return sourceFailure(opts.StdinFilepath, err)
 	}
+	f := file{selected: selected{display: opts.StdinFilepath}, src: src, formatted: formatted}
 	if opts.Diff {
-		if err := writeDiff(ctx, opts.Stdout, src, formatted, opts.StdinFilepath); err != nil {
-			return err
+		if err := writeDiff(ctx, opts.Stdout, &f); err != nil {
+			return fmt.Errorf("writeDiff: %w", err)
 		}
 	} else if _, err := opts.Stdout.Write(formatted); err != nil {
 		return fmt.Errorf("Write: %w", err)
 	}
-	if opts.ExitCode && !bytes.Equal(src, formatted) {
+	if opts.ExitCode && f.changed() {
 		return ErrUnformatted
 	}
 	return nil
 }
 
-// writeDiff prints the diff of one file; a *Failure is returned unwrapped.
-func writeDiff(ctx context.Context, w io.Writer, orig, formatted []byte, name string) error {
-	diff, err := unifiedDiff(ctx, orig, formatted, name)
+// writeDiff prints the diff of one file, nothing when it is unchanged.
+func writeDiff(ctx context.Context, w io.Writer, f *file) error {
+	if !f.changed() {
+		return nil
+	}
+	diff, err := unifiedDiff(ctx, f.src, f.formatted, f.display)
 	if err != nil {
-		return err
+		return fmt.Errorf("unifiedDiff: %w", err)
 	}
 	if _, err := w.Write(diff); err != nil {
 		return fmt.Errorf("Write: %w", err)
@@ -225,7 +318,7 @@ func writeFile(path string, content []byte) (err error) {
 
 // writeDir writes every formatted file below the output directory at its path
 // relative to the input, creating the directory like buf.
-func writeDir(root, output string, files []selected, formatted [][]byte) error {
+func writeDir(root, output string, files []file) error {
 	dir := resolve(root, output)
 	info, err := os.Stat(dir)
 	switch {
@@ -235,12 +328,12 @@ func writeDir(root, output string, files []selected, formatted [][]byte) error {
 	case !info.IsDir():
 		return failuref("%s: not a directory", output)
 	}
-	for i, file := range files {
-		target := filepath.Join(dir, filepath.FromSlash(file.rel))
+	for _, f := range files {
+		target := filepath.Join(dir, filepath.FromSlash(f.rel))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return fmt.Errorf("MkdirAll: %w", err)
 		}
-		if err := writeFile(target, formatted[i]); err != nil {
+		if err := writeFile(target, f.formatted); err != nil {
 			return fmt.Errorf("writeFile: %w", err)
 		}
 	}

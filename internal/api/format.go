@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -110,6 +111,8 @@ func (f Format) Action(ctx *cli.Context) error {
 		return nil
 	case errors.Is(err, format.ErrUnformatted):
 		return findingsExit(err)
+	case errors.Is(err, context.Canceled):
+		return loggedExit(ExitCodeInterrupted, err)
 	case errors.As(err, &failure):
 		if _, writeErr := fmt.Fprintf(ctx.App.ErrWriter, "Failure: %s\n", failure.Message); writeErr != nil {
 			return fmt.Errorf("Fprintf: %w", writeErr)
