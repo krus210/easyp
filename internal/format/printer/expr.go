@@ -462,7 +462,9 @@ func (p *printer) printPath(path syntax.Path, gap gapStyle) {
 			componentGap = gap
 		}
 		first = false
-		if pc.Ext == nil {
+		if pc.Ext == nil || pc.Ext.IsZero() {
+			// Like protocompile, an empty `()` is no extension
+			// component: only its open paren is printed.
 			p.printToken(pc.Name, componentGap)
 			continue
 		}
