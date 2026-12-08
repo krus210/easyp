@@ -241,9 +241,11 @@ func (p *parser) decl() (Decl, error) {
 			return d, p.errorAt(i, fmt.Sprintf("unexpected %q", f.Text(i)))
 		}
 		switch {
-		case f.Is(i, "(") || f.Is(i, "["):
+		case f.Is(i, "(") || f.Is(i, "[") || f.Is(i, "<"):
+			// `<` opens a map type or an angle message literal, whose
+			// fields may be separated by `;`.
 			depth++
-		case f.Is(i, ")") || f.Is(i, "]"):
+		case f.Is(i, ")") || f.Is(i, "]") || f.Is(i, ">") && depth > 0:
 			depth--
 		case f.Is(i, "{") && (depth > 0 || f.Is(prev, "=") || f.Is(prev, ":")):
 			depth++
