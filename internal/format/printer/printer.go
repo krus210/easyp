@@ -34,8 +34,8 @@ func Print(dst []byte, f *syntax.File) []byte {
 		}
 	}
 	p.emitTrivia(endGap)
-	if out := p.w.out; len(out) == start || out[len(out)-1] != '\n' {
-		p.w.out = append(out, '\n')
+	if len(p.w.out) == start || p.w.out[len(p.w.out)-1] != '\n' {
+		p.w.out = append(p.w.out, '\n')
 	}
 	return p.w.out
 }
@@ -361,7 +361,7 @@ func newHeader(f *syntax.File, d *syntax.Decl, end int) *header {
 		}
 		pathToken := !h.keyword[k] && (f.Kind(i) == lexer.KindIdent || f.Is(i, "."))
 		extensionParen := (f.Is(i, "(") || f.Is(i, ")")) && !h.signature[k]
-		value := inValue && !(depth == 0 && f.Is(i, ";"))
+		value := inValue && (depth != 0 || !f.Is(i, ";"))
 		h.lineToBlock[k] = pathToken || extensionParen || value || depth > 0 && !isRPC
 		if d.Kind == syntax.DeclOption && depth == 0 && f.Is(i, "=") {
 			inValue = true
