@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/easyp-tech/easyp/internal/format"
 	"github.com/easyp-tech/easyp/internal/format/reference"
+	"github.com/easyp-tech/easyp/internal/format/syntax"
 )
 
 // update regenerates expected outputs with the pinned buf. Expected outputs are
@@ -101,4 +103,46 @@ func TestCorpusFormatsLikeReference(t *testing.T) {
 			assert.Equal(t, string(got), string(again), "formatting is not idempotent")
 		})
 	}
+}
+
+// TestCorpusKeepsComments checks that formatting loses no comment text: the
+// formatter may move comments, rewrite `//` to `/* */` and reindent block
+// comments, but every comment's words survive.
+func TestCorpusKeepsComments(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range corpus(t) {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			input, err := os.ReadFile(tc.input)
+			require.NoError(t, err)
+
+			got, err := format.Source(input)
+			require.NoError(t, err)
+			assert.Equal(t, commentTexts(t, input), commentTexts(t, got))
+		})
+	}
+}
+
+// commentTexts returns the sorted texts of the comments in src without
+// comment markers and whitespace.
+func commentTexts(t *testing.T, src []byte) []string {
+	t.Helper()
+	f, err := syntax.Parse(src)
+	require.NoError(t, err)
+	var texts []string
+	for i := range f.Len() {
+		if !f.IsComment(i) {
+			continue
+		}
+		text := string(f.Text(i))
+		if body, ok := strings.CutPrefix(text, "//"); ok {
+			text = body
+		} else {
+			text = strings.TrimSuffix(strings.TrimPrefix(text, "/*"), "*/")
+		}
+		texts = append(texts, strings.Join(strings.Fields(text), ""))
+	}
+	slices.Sort(texts)
+	return texts
 }
