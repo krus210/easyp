@@ -108,8 +108,8 @@ func Parse(src []byte) (*File, error) {
 	if len(f.match) != f.Len() {
 		f.match = slices.Repeat([]int32{-1}, f.Len())
 	}
-	f.fuseStrings()
-	p := &parser{f: f, errs: t.errs}
+	stringErrs := f.fuseStrings()
+	p := &parser{f: f, errs: append(t.errs, stringErrs...)}
 	p.parseFile()
 	p.legalize()
 	f.finishErrors(p.errs)
@@ -138,8 +138,10 @@ func (f *File) Corrupt() bool { return f.corrupt }
 func (f *File) Header(d *Decl) *Header { return d.Header }
 
 // fuseStrings pairs the first and last string of every run of adjacent
-// strings, skipping comments, like protocompile's lexer fuseStrings.
-func (f *File) fuseStrings() {
+// strings, skipping comments, like protocompile's lexer fuseStrings, and
+// reports a later string whose prefix differs from the first one's.
+func (f *File) fuseStrings() []Error {
+	var errs []Error
 	first, last := -1, -1
 	flush := func() {
 		if first >= 0 && last > first {
@@ -153,6 +155,8 @@ func (f *File) fuseStrings() {
 		case f.Kind(i) == lexer.KindString:
 			if first < 0 {
 				first = i
+			} else if prefix := stringPrefix(f.Text(i)); len(prefix) > 0 && !bytes.Equal(prefix, stringPrefix(f.Text(first))) {
+				errs = append(errs, Error{offset: f.ts.Starts[i], Message: "implicitly-concatenated string has incompatible prefix"})
 			}
 			last = i
 		default:
@@ -160,6 +164,15 @@ func (f *File) fuseStrings() {
 		}
 	}
 	flush()
+	return errs
+}
+
+// stringPrefix returns the prefix of a string literal such as b"...".
+func stringPrefix(text []byte) []byte {
+	if i := bytes.IndexAny(text, `"'`); i > 0 {
+		return text[:i]
+	}
+	return nil
 }
 
 // finishErrors converts error offsets to positions and sorts the errors like
