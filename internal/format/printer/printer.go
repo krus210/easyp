@@ -129,21 +129,80 @@ func (p *printer) decl(d *syntax.Decl, gap gapStyle) {
 		end = d.Body.Open
 	}
 	h := newHeader(p.f, d, end)
-	for k, i := range h.toks {
+	for k := 0; k < len(h.toks); k++ {
 		if k > 0 {
 			gap = h.gap(k)
 		}
-		if open, ok := h.closes[i]; ok {
-			p.appendPending(p.tr.scope(open).endSlot())
+		p.headerToken(h, k, gap)
+		if h.signature[k] && p.f.Is(h.toks[k], "(") {
+			k = p.signatureList(h, k)
 		}
-		saved := p.ctx
-		p.ctx.lineToBlock = h.lineToBlock[k]
-		p.printToken(i, gap)
-		p.ctx = saved
 	}
 	if d.Body != nil {
 		p.body(d.Body)
 	}
+}
+
+// headerToken prints the k-th header token with its trivia.
+func (p *printer) headerToken(h *header, k int, gap gapStyle) {
+	i := h.toks[k]
+	if open, ok := h.closes[i]; ok {
+		p.appendPending(p.tr.scope(open).endSlot())
+	}
+	saved := p.ctx
+	p.ctx.lineToBlock = h.lineToBlock[k]
+	p.printToken(i, gap)
+	p.ctx = saved
+}
+
+// signatureList prints the types and the close paren of the rpc signature
+// list opened by the k-th header token and returns the index of the close
+// paren. Like protocompile's printSignatureList, the list is a group: it
+// stays on one line unless a comment forces a line break inside, and then
+// the types go on their own indented lines and `)` on the next line. The
+// close paren's trailing comments are printed after the group.
+func (p *printer) signatureList(h *header, open int) int {
+	closeK := open + 1
+	for !h.signature[closeK] {
+		closeK++
+	}
+	closeTok := h.toks[closeK]
+	closeTrailing := p.tr.trailing(closeTok)
+	saved := struct {
+		w       writer
+		pending []item
+	}{p.w, append([]item(nil), p.pending...)}
+
+	print := func(broken bool) {
+		// The types are indented in both layouts: a line break left by a
+		// trailing comment on `(` indents them too.
+		p.w.level++
+		if broken {
+			p.w.newline(1)
+		}
+		for k := open + 1; k < closeK; k++ {
+			p.headerToken(h, k, h.gap(k))
+		}
+		if broken {
+			p.w.newline(1)
+		}
+		p.w.level--
+		p.appendPending(p.tr.scope(h.toks[open]).endSlot())
+		slot, leading := p.tr.leading(closeTok)
+		p.appendPending(slot)
+		p.appendPending(leading)
+		p.emitTrivia(h.gap(closeK))
+		p.w.text(p.f.Text(closeTok))
+	}
+	breaks := p.w.breaks
+	print(false)
+	if p.w.breaks != breaks {
+		p.w = saved.w
+		p.pending = saved.pending
+		print(true)
+	}
+	p.emitTrailing(closeTrailing)
+	return closeK
 }
 
 // body prints `{ ... }`: `{}` when it holds neither declarations nor

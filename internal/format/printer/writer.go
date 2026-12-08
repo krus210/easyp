@@ -9,11 +9,17 @@ type writer struct {
 	out              []byte
 	spaces, newlines int
 	level            int
+	// breaks counts line break requests; a group whose printing requested
+	// one is broken.
+	breaks int
 }
 
 func (w *writer) space() { w.spaces = max(w.spaces, 1) }
 
-func (w *writer) newline(n int) { w.newlines = max(w.newlines, n) }
+func (w *writer) newline(n int) {
+	w.newlines = max(w.newlines, n)
+	w.breaks++
+}
 
 func (w *writer) text(s []byte) {
 	w.flush()
