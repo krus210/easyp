@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"github.com/easyp-tech/easyp/internal/format/oracle"
 	"github.com/easyp-tech/easyp/internal/format/syntax"
 )
@@ -48,21 +51,15 @@ func corpus(t *testing.T) []corpusCase {
 		cases = append(cases, tc)
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(cases) == 0 {
-		t.Fatal("empty corpus")
-	}
+	require.NoError(t, err)
+	require.NotEmpty(t, cases, "empty corpus")
 	return cases
 }
 
 func parseOracle(t *testing.T, tc corpusCase) oracle.Result {
 	t.Helper()
 	res, err := oracle.Parse(filepath.Base(tc.input), tc.src)
-	if err != nil {
-		t.Fatalf("oracle: %v", err)
-	}
+	require.NoError(t, err, "oracle")
 	return res
 }
 
@@ -76,22 +73,15 @@ func TestOracleReproducesReference(t *testing.T) {
 			t.Parallel()
 			res := parseOracle(t, tc)
 			if tc.stderr != "" {
-				if !res.Corrupt || len(res.Errors) == 0 {
-					t.Fatalf("buf rejects this input, the oracle does not")
-				}
+				require.True(t, res.Corrupt, "buf rejects this input, the oracle does not")
+				require.NotEmpty(t, res.Errors, "buf rejects this input, the oracle reports no error")
 				first, _, _ := strings.Cut(tc.stderr, "\n")
 				want := fmt.Sprintf("Failure: %s:%d:%d:", filepath.Base(tc.input), res.Errors[0].Line, res.Errors[0].Column)
-				if !strings.HasPrefix(first, want) {
-					t.Fatalf("buf: %q, oracle: %q", first, want)
-				}
+				assert.True(t, strings.HasPrefix(first, want), "buf: %q, oracle: %q", first, want)
 				return
 			}
-			if res.Corrupt {
-				t.Fatalf("the oracle rejects an input buf formats")
-			}
-			if res.Output != tc.golden {
-				t.Fatalf("oracle output differs from buf:\n%s\nbuf:\n%s", res.Output, tc.golden)
-			}
+			require.False(t, res.Corrupt, "the oracle rejects an input buf formats")
+			assert.Equal(t, tc.golden, res.Output, "oracle output differs from buf")
 		})
 	}
 }
@@ -106,19 +96,16 @@ func TestTokenBoundariesMatchOracle(t *testing.T) {
 			t.Parallel()
 			res := parseOracle(t, tc)
 			f, err := syntax.Parse(tc.src)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			got := spans(f)
-			if i := firstDiff(got, res.Tokens); i >= 0 {
-				t.Fatalf("token %d: easyp %s, oracle %s", i, span(tc.src, got, i), span(tc.src, res.Tokens, i))
-			}
+			i := firstDiff(got, res.Tokens)
+			assert.Negative(t, i, "token %d: easyp %s, oracle %s", i, span(tc.src, got, i), span(tc.src, res.Tokens, i))
 		})
 	}
 }
 
 func span(src []byte, spans []oracle.Span, i int) string {
-	if i >= len(spans) {
+	if i < 0 || i >= len(spans) {
 		return "none"
 	}
 	s := spans[i]
@@ -166,9 +153,7 @@ func TestFirstErrorMatchesOracle(t *testing.T) {
 			t.Parallel()
 			res := parseOracle(t, tc)
 			f, err := syntax.Parse(tc.src)
-			if err != nil {
-				t.Fatal(err)
-			}
+			require.NoError(t, err)
 			got, want := "none", "none"
 			if errs := f.Errors(); len(errs) > 0 {
 				got = fmt.Sprintf("%d:%d %s", errs[0].Line, errs[0].Column, errs[0].Message)
@@ -180,17 +165,11 @@ func TestFirstErrorMatchesOracle(t *testing.T) {
 				len(f.Errors()) > 0 && len(res.Errors) > 0 &&
 					f.Errors()[0].Line == res.Errors[0].Line && f.Errors()[0].Column == res.Errors[0].Column
 			if reason, ok := unportedFirstErrors[tc.name]; ok {
-				if agree {
-					t.Fatalf("first error agrees now; remove the case from unportedFirstErrors (%s)", reason)
-				}
-				if res.Corrupt {
-					t.Fatalf("buf rejects this input, so its first error position must match: easyp %s, oracle %s", got, want)
-				}
+				assert.False(t, agree, "first error agrees now; remove the case from unportedFirstErrors (%s)", reason)
+				assert.False(t, res.Corrupt, "buf rejects this input, so its first error position must match: easyp %s, oracle %s", got, want)
 				return
 			}
-			if !agree {
-				t.Fatalf("first error: easyp %s, oracle %s", got, want)
-			}
+			assert.True(t, agree, "first error: easyp %s, oracle %s", got, want)
 		})
 	}
 }
@@ -206,20 +185,15 @@ func TestCorruptDecisionMatchesOracle(t *testing.T) {
 			t.Parallel()
 			res := parseOracle(t, tc)
 			f, err := syntax.Parse(tc.src)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if f.Corrupt() != res.Corrupt {
-				t.Fatalf("corrupt: easyp %v, oracle %v", f.Corrupt(), res.Corrupt)
-			}
+			require.NoError(t, err)
+			require.Equal(t, res.Corrupt, f.Corrupt(), "corrupt: easyp %v, oracle %v", f.Corrupt(), res.Corrupt)
 			if !res.Corrupt {
 				return
 			}
 			got := f.Errors()[0]
 			want := res.Errors[0]
-			if got.Line != want.Line || got.Column != want.Column {
-				t.Fatalf("first error: easyp %d:%d %s, oracle %d:%d %s", got.Line, got.Column, got.Message, want.Line, want.Column, want.Message)
-			}
+			assert.Equal(t, fmt.Sprintf("%d:%d", want.Line, want.Column), fmt.Sprintf("%d:%d", got.Line, got.Column),
+				"first error: easyp %s, oracle %s", got.Message, want.Message)
 		})
 	}
 }
@@ -231,17 +205,10 @@ func TestCorruptDecisionMatchesOracle(t *testing.T) {
 func TestParseReportsPanic(t *testing.T) {
 	t.Parallel()
 	res, err := oracle.Parse("f.proto", []byte("A״"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Panic == "" {
-		t.Fatal("protocompile panics on this input; the oracle must report it")
-	}
+	require.NoError(t, err)
+	assert.NotEmpty(t, res.Panic, "protocompile panics on this input; the oracle must report it")
+
 	res, err = oracle.Parse("f.proto", []byte("syntax = \"proto3\";\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Panic != "" {
-		t.Fatalf("unexpected panic: %s", res.Panic)
-	}
+	require.NoError(t, err)
+	assert.Empty(t, res.Panic, "unexpected panic")
 }

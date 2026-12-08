@@ -1,12 +1,13 @@
 package oracle_test
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/easyp-tech/easyp/internal/format"
 	"github.com/easyp-tech/easyp/internal/format/oracle"
@@ -35,9 +36,7 @@ func FuzzFormatAgainstOracle(f *testing.F) {
 		f.Add(src)
 		return nil
 	})
-	if err != nil {
-		f.Fatal(err)
-	}
+	require.NoError(f, err)
 
 	f.Fuzz(func(t *testing.T, src []byte) {
 		res, err := oracle.Parse("f.proto", src)
@@ -45,46 +44,33 @@ func FuzzFormatAgainstOracle(f *testing.F) {
 			t.Skipf("the oracle cannot print this input: %v", err)
 		}
 		parsed, err := syntax.Parse(src)
-		if err != nil {
-			t.Fatalf("syntax.Parse: %v", err)
-		}
-		if got := spans(parsed); firstDiff(got, res.Tokens) >= 0 {
-			i := firstDiff(got, res.Tokens)
-			t.Fatalf("token %d: easyp %s, oracle %s", i, span(src, got, i), span(src, res.Tokens, i))
-		}
+		require.NoError(t, err)
+		got := spans(parsed)
+		i := firstDiff(got, res.Tokens)
+		require.Negative(t, i, "token %d: easyp %s, oracle %s", i, span(src, got, i), span(src, res.Tokens, i))
 		if res.Panic != "" {
 			// Lexing finished before the parser panicked, so only the
 			// tokens are a reference.
 			t.Skipf("protocompile panics: %s", res.Panic)
 		}
-		if parsed.Corrupt() != res.Corrupt {
-			t.Fatalf("corrupt: easyp %v, oracle %v (oracle errors %v)", parsed.Corrupt(), res.Corrupt, res.Errors)
-		}
+		require.Equal(t, res.Corrupt, parsed.Corrupt(), "corrupt: easyp %v, oracle %v (oracle errors %v)", parsed.Corrupt(), res.Corrupt, res.Errors)
 
 		lost, err := syntax.FirstLost(src, []byte(res.Output))
-		if err != nil {
-			t.Fatalf("FirstLost: %v", err)
-		}
-		got, err := format.Source(src)
+		require.NoError(t, err)
+		out, err := format.Source(src)
 		var synErr *syntax.Error
 		switch {
 		case res.Corrupt:
-			if !errors.As(err, &synErr) {
-				t.Fatalf("the oracle rejects this input at %v, easyp: %v", res.Errors[0], err)
-			}
-			if want := res.Errors[0]; synErr.Line != want.Line || synErr.Column != want.Column {
-				t.Fatalf("first error: easyp %d:%d %s, oracle %d:%d %s", synErr.Line, synErr.Column, synErr.Message, want.Line, want.Column, want.Message)
-			}
+			require.ErrorAs(t, err, &synErr, "the oracle rejects this input at %v", res.Errors[0])
+			want := res.Errors[0]
+			require.Equal(t, fmt.Sprintf("%d:%d", want.Line, want.Column), fmt.Sprintf("%d:%d", synErr.Line, synErr.Column),
+				"first error: easyp %s, oracle %s", synErr.Message, want.Message)
 		case lost != nil && len(parsed.Errors()) > 0:
-			if !errors.As(err, &synErr) {
-				t.Fatalf("the oracle output loses %s, easyp must fail: %v", lost.Message, err)
-			}
+			require.ErrorAs(t, err, &synErr, "the oracle output loses %s, easyp must fail", lost.Message)
 		default:
-			if err != nil {
-				t.Fatalf("easyp: %v, oracle formats the input", err)
-			}
-			if string(got) != res.Output {
-				t.Fatalf("output differs from the oracle:\n%s", diffLines(string(got), res.Output))
+			require.NoError(t, err, "the oracle formats the input")
+			if string(out) != res.Output {
+				require.Fail(t, "output differs from the oracle", diffLines(string(out), res.Output))
 			}
 		}
 	})
