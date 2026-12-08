@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/easyp-tech/easyprotoc/lexer"
 )
@@ -13,20 +14,23 @@ import (
 // non-ASCII identifier counts; punctuation, comments, whitespace and
 // unrecognized bytes do not. Occurrences are counted, the order is not:
 // formatting reorders imports and options.
-func FirstLost(src, out []byte) *Error {
+//
+// It returns an error, never a silent pass, when src or out cannot be
+// tokenized.
+func FirstLost(src, out []byte) (*Error, error) {
 	outTokens, err := tokenize(out)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("tokenize: %w", err)
 	}
 	have := make(map[string]int)
 	for i := range outTokens.out.Len() {
-		if text, ok := word(out, outTokens.out, i); ok {
-			have[text]++
+		for _, w := range words(out, outTokens.out, i) {
+			have[w]++
 		}
 	}
 	srcTokens, err := tokenize(src)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("tokenize: %w", err)
 	}
 	ts := srcTokens.out
 	if srcTokens.unparsed {
@@ -34,39 +38,51 @@ func FirstLost(src, out []byte) *Error {
 		// buf prints it empty; its words are easyprotoc's.
 		ts = lexer.NewTokenStream(0, 0)
 		if err := lexer.Lex(src, ts); err != nil {
-			return nil
+			return nil, fmt.Errorf("Lex: %w", err)
 		}
 	}
 	for i := range ts.Len() {
-		text, ok := word(src, ts, i)
-		if !ok && srcTokens.unparsed && ts.Kinds[i] == lexer.KindError && src[ts.Starts[i]] != '/' {
+		ws := words(src, ts, i)
+		if ws == nil && srcTokens.unparsed && ts.Kinds[i] == lexer.KindError && src[ts.Starts[i]] != '/' {
 			// In easyprotoc's view, malformed strings and numbers are
 			// errors; everything but a comment counts.
-			text, ok = string(src[ts.Starts[i]:ts.Starts[i]+ts.Lens[i]]), true
+			ws = []string{string(src[ts.Starts[i] : ts.Starts[i]+ts.Lens[i]])}
 		}
-		if !ok {
-			continue
-		}
-		if have[text] > 0 {
-			have[text]--
-			continue
-		}
-		lines := lineStarts(src)
-		line := lineOf(lines, ts.Starts[i])
-		return &Error{
-			Line:    line + 1,
-			Column:  int(ts.Starts[i]-lines[line]) + 1,
-			Message: fmt.Sprintf("formatting would drop %q after a syntax error; fix the syntax error first", text),
-			offset:  ts.Starts[i],
+		offset := ts.Starts[i]
+		for _, w := range ws {
+			if have[w] > 0 {
+				have[w]--
+				offset += uint32(len(w))
+				continue
+			}
+			lines := lineStarts(src)
+			line := lineOf(lines, offset)
+			return &Error{
+				Line:    line + 1,
+				Column:  int(offset-lines[line]) + 1,
+				Message: fmt.Sprintf("formatting would drop %q after a syntax error; fix the syntax error first", w),
+				offset:  offset,
+			}, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 
-func word(src []byte, ts *lexer.TokenStream, i int) (string, bool) {
+
+// words returns the words of token i: an identifier, number or string. A
+// string with a prefix is its prefix and its quoted part, because buf
+// prints path components tightly and `x "a"` comes out as the prefixed
+// string `x"a"`.
+func words(src []byte, ts *lexer.TokenStream, i int) []string {
+	text := string(src[ts.Starts[i] : ts.Starts[i]+ts.Lens[i]])
 	switch ts.Kinds[i] {
-	case lexer.KindIdent, lexer.KindInt, lexer.KindFloat, lexer.KindString:
-		return string(src[ts.Starts[i] : ts.Starts[i]+ts.Lens[i]]), true
+	case lexer.KindIdent, lexer.KindInt, lexer.KindFloat:
+		return []string{text}
+	case lexer.KindString:
+		if quote := strings.IndexAny(text, `"'`); quote > 0 {
+			return []string{text[:quote], text[quote:]}
+		}
+		return []string{text}
 	}
-	return "", false
+	return nil
 }

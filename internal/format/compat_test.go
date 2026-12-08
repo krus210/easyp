@@ -152,22 +152,26 @@ func TestCorpusFormatsLikeReference(t *testing.T) {
 			require.NoError(t, err)
 			want, bufStderr := tc.expected(t)
 
-			got, err := format.Source(input)
+			got, formatErr := format.Source(input)
 			if bufStderr != "" {
 				var synErr *syntax.Error
-				require.ErrorAs(t, err, &synErr, "buf rejects this input")
+				require.ErrorAs(t, formatErr, &synErr, "buf rejects this input")
 				assert.Equal(t, firstErrorPosition(t, bufStderr), fmt.Sprintf("%d:%d", synErr.Line, synErr.Column))
 				return
 			}
-			if lost := syntax.FirstLost(input, want); lost != nil {
+			parsed, err := syntax.Parse(input)
+			require.NoError(t, err)
+			lost, err := syntax.FirstLost(input, want)
+			require.NoError(t, err)
+			if lost != nil && len(parsed.Errors()) > 0 {
 				var synErr *syntax.Error
-				require.ErrorAs(t, err, &synErr, "buf drops %s here; formatting must fail", lost.Message)
+				require.ErrorAs(t, formatErr, &synErr, "buf drops %s here; formatting must fail", lost.Message)
 				return
 			}
-			require.NoError(t, err)
+			require.NoError(t, formatErr)
 			assert.Equal(t, string(want), string(got))
 
-			if parsed, err := syntax.Parse(input); err == nil && len(parsed.Errors()) > 0 {
+			if len(parsed.Errors()) > 0 {
 				// What buf prints for a broken input may be broken again
 				// and format differently a second time.
 				return

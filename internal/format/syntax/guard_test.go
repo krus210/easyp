@@ -59,7 +59,8 @@ func TestFirstLostFindsDroppedSource(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			lost := syntax.FirstLost([]byte(tt.src), []byte(tt.out))
+			lost, err := syntax.FirstLost([]byte(tt.src), []byte(tt.out))
+			require.NoError(t, err)
 			require.NotNil(t, lost)
 			assert.Equal(t, tt.line, lost.Line)
 			assert.Equal(t, tt.col, lost.Column)
@@ -78,11 +79,17 @@ func TestFirstLostAllowsLayoutChanges(t *testing.T) {
 		{name: "punctuation and comments", src: "option (a) = <b: 1, c: 2>; // x\n", out: "option (a) = {\n  b: 1\n  c: 2\n}; /* x */\n"},
 		{name: "unrecognized bytes", src: "@@@ message M {}", out: "message M {}\n"},
 		{name: "byte order mark", src: "\xEF\xBB\xBFsyntax = \"proto3\";", out: "syntax = \"proto3\";\n"},
+		// buf prints path components tightly, and an identifier before a
+		// string lexes as one prefixed string.
+		{name: "identifier joined to a string", src: `option(x "a" "b" "c")=1;`, out: "option (x\"a\"\"b\"\"c\") = 1;\n"},
+		{name: "prefixed string split", src: `option(A"0")=1;`, out: "option (A \"0\") = 1;\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Nil(t, syntax.FirstLost([]byte(tt.src), []byte(tt.out)))
+			lost, err := syntax.FirstLost([]byte(tt.src), []byte(tt.out))
+			require.NoError(t, err)
+			assert.Nil(t, lost)
 		})
 	}
 }

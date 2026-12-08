@@ -61,6 +61,10 @@ func FuzzFormatAgainstOracle(f *testing.F) {
 			t.Fatalf("corrupt: easyp %v, oracle %v (oracle errors %v)", parsed.Corrupt(), res.Corrupt, res.Errors)
 		}
 
+		lost, err := syntax.FirstLost(src, []byte(res.Output))
+		if err != nil {
+			t.Fatalf("FirstLost: %v", err)
+		}
 		got, err := format.Source(src)
 		var synErr *syntax.Error
 		switch {
@@ -71,9 +75,9 @@ func FuzzFormatAgainstOracle(f *testing.F) {
 			if want := res.Errors[0]; synErr.Line != want.Line || synErr.Column != want.Column {
 				t.Fatalf("first error: easyp %d:%d %s, oracle %d:%d %s", synErr.Line, synErr.Column, synErr.Message, want.Line, want.Column, want.Message)
 			}
-		case syntax.FirstLost(src, []byte(res.Output)) != nil:
+		case lost != nil && len(parsed.Errors()) > 0:
 			if !errors.As(err, &synErr) {
-				t.Fatalf("the oracle output loses %s, easyp must fail: %v", syntax.FirstLost(src, []byte(res.Output)).Message, err)
+				t.Fatalf("the oracle output loses %s, easyp must fail: %v", lost.Message, err)
 			}
 		default:
 			if err != nil {

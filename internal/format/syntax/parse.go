@@ -1207,9 +1207,11 @@ func (f *File) makePath(start, end int) Path {
 			continue
 		}
 		pc := PathComponent{Sep: sep, Name: tok, Close: -1}
-		if f.isParens(tok) || f.isBrackets(tok) || f.isBraces(tok) {
-			// Like PathComponent.AsExtension, any fused bracket is an
-			// extension component; only parentheses are legal there.
+		if f.isParens(tok) || f.isBrackets(tok) || f.isBraces(tok) || f.isString(tok) && f.match[tok] > int32(tok) {
+			// Like PathComponent.AsExtension, any fused token is an
+			// extension component; only parentheses are legal there. The
+			// interior strings of a compound string are its path, so
+			// "a" "b" "c" prints whole and "a" "b" as "a", like buf.
 			pc.Close = int(f.match[tok])
 			inner := f.makeChildrenPath(tok)
 			pc.Ext = &inner
