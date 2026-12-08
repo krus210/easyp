@@ -77,7 +77,7 @@ tasks:
 
   format:googleapis:
     desc: Compare easyp format on the pinned googleapis commit with the stored hashes of the pinned buf's output
-    vars: &googleapis
+    vars:
       GOOGLEAPIS_PINNED:
         sh: sed -n 's/^# googleapis \([0-9a-f]*\) .*/\1/p' internal/format/testdata/googleapis.sha256 2>/dev/null || true
       GOOGLEAPIS_COMMIT: '{{.GOOGLEAPIS_COMMIT | default .GOOGLEAPIS_PINNED}}'
@@ -86,16 +86,16 @@ tasks:
       EASYP_FORMAT_GOOGLEAPIS: '{{.GOOGLEAPIS_DIR}}'
     cmds:
       - sh scripts/fetch-googleapis.sh {{.GOOGLEAPIS_COMMIT | shellQuote}} {{.GOOGLEAPIS_DIR | shellQuote}}
-      - go test -count=1 ./internal/format -run '^TestGoogleapisMatchesManifest$'
+      - go test -count=1 ./internal/format -run '^TestGoogleapisMatchesManifest$' {{.GO_TEST_FLAGS}}
 
   format:googleapis:update:
     desc: Regenerate the googleapis manifest with the pinned buf (GOOGLEAPIS_COMMIT=<sha> to move the pin)
-    vars: *googleapis
-    env:
-      EASYP_FORMAT_GOOGLEAPIS: '{{.GOOGLEAPIS_DIR}}'
     cmds:
-      - sh scripts/fetch-googleapis.sh {{.GOOGLEAPIS_COMMIT | shellQuote}} {{.GOOGLEAPIS_DIR | shellQuote}}
-      - go test -count=1 ./internal/format -run '^TestGoogleapisMatchesManifest$' -update
+      - task: format:googleapis
+        vars:
+          GOOGLEAPIS_COMMIT: '{{.GOOGLEAPIS_COMMIT}}'
+          GOOGLEAPIS_DIR: '{{.GOOGLEAPIS_DIR}}'
+          GO_TEST_FLAGS: -update
 
   format:oracle:
     desc: Compare easyp format with the protocompile oracle on the corpus (nested module; needs Go >= 1.26.7)
