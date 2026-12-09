@@ -102,10 +102,11 @@ func ensureBuf(ctx context.Context, pin BufPin) (string, error) {
 		return path, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("verify: %w", err)
+		return "", fmt.Errorf("verify: %s: %w", path, err)
 	}
-	if err := download(ctx, pin.DownloadURL+asset.Name, dir, path, asset.SHA256); err != nil {
-		return "", fmt.Errorf("download: %w", err)
+	url := pin.DownloadURL + asset.Name
+	if err := download(ctx, url, dir, path, asset.SHA256); err != nil {
+		return "", fmt.Errorf("download: %s: %w", url, err)
 	}
 	return path, nil
 }
@@ -148,7 +149,7 @@ func download(ctx context.Context, url, dir, path, sha string) error {
 		_ = resp.Body.Close()
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s", url, resp.Status)
+		return fmt.Errorf("unexpected status %s", resp.Status)
 	}
 
 	tmp, err := os.CreateTemp(dir, ".download-*")

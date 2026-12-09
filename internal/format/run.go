@@ -74,13 +74,14 @@ func failuref(format string, args ...any) error {
 }
 
 // sourceFailure reports a file that cannot be formatted like buf reports a
-// file it rejects: "<path>:<line>:<column>:<message>".
+// file it rejects: "<path>:<line>:<column>:<message>". Any other error of
+// Source is wrapped with the path.
 func sourceFailure(path string, err error) error {
 	var synErr *syntax.Error
 	if errors.As(err, &synErr) {
 		return failuref("%s:%d:%d:%s", path, synErr.Line, synErr.Column, synErr.Message)
 	}
-	return fmt.Errorf("Source: %w", err)
+	return fmt.Errorf("Source: %s: %w", path, err)
 }
 
 // file is a selected file and what formatting made of it.
@@ -279,7 +280,7 @@ func writeDiff(ctx context.Context, w io.Writer, f *file) error {
 	}
 	diff, err := unifiedDiff(ctx, f.src, f.formatted, f.display)
 	if err != nil {
-		return fmt.Errorf("unifiedDiff: %w", err)
+		return fmt.Errorf("unifiedDiff: %s: %w", f.display, err)
 	}
 	if _, err := w.Write(diff); err != nil {
 		return fmt.Errorf("Write: %w", err)
