@@ -87,7 +87,7 @@ func compareWithOracle(src []byte, formatSource func([]byte) ([]byte, error)) (s
 	case res.Corrupt:
 		want := res.Errors[0]
 		if !errors.As(err, &synErr) {
-			return "", fmt.Errorf("the oracle rejects this input at %v, easyp: %v", want, err)
+			return "", fmt.Errorf("the oracle rejects this input at %v, easyp: %w", want, err)
 		}
 		if synErr.Line != want.Line || synErr.Column != want.Column {
 			return "", fmt.Errorf("first error: easyp %d:%d %s, oracle %d:%d %s",
@@ -95,7 +95,7 @@ func compareWithOracle(src []byte, formatSource func([]byte) ([]byte, error)) (s
 		}
 	case lost != nil && len(parsed.Errors()) > 0:
 		if !errors.As(err, &synErr) {
-			return "", fmt.Errorf("the oracle output loses %s, easyp must fail: %v", lost.Message, err)
+			return "", fmt.Errorf("the oracle output loses %s, easyp must fail: %w", lost.Message, err)
 		}
 	default:
 		if err != nil {
