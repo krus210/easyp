@@ -128,8 +128,11 @@ func snapshotTree(t *testing.T, root string) map[string]string {
 	return tree
 }
 
+// normalizeRoot replaces root as given and with forward slashes, the
+// spelling diff headers use on Windows.
 func normalizeRoot(s, root string) string {
-	return strings.ReplaceAll(s, root, rootPlaceholder)
+	s = strings.ReplaceAll(s, root, rootPlaceholder)
+	return strings.ReplaceAll(s, strings.ReplaceAll(root, `\`, "/"), rootPlaceholder)
 }
 
 // diffTimestamp matches the timestamp the system diff prints after the file
@@ -235,6 +238,18 @@ const (
 	unformattedProto = "syntax=\"proto3\";\nmessage A{int32 a=1;}\n"
 	formattedProto   = "syntax = \"proto3\";\n\nmessage A {\n  int32 a = 1;\n}\n"
 )
+
+// On Windows both tools print the root with backslashes in messages and with
+// forward slashes in diff headers.
+func TestNormalizeRootReplacesBothSpellings(t *testing.T) {
+	t.Parallel()
+	const root = `C:\Users\me\Temp\001`
+	out := "--- C:/Users/me/Temp/001/a/x.proto.orig\n+++ C:/Users/me/Temp/001/a/x.proto\nFailure: C:\\Users\\me\\Temp\\001\\a: not found\n"
+
+	got := normalizeRoot(out, root)
+
+	assert.Equal(t, "--- $ROOT/a/x.proto.orig\n+++ $ROOT/a/x.proto\nFailure: $ROOT\\a: not found\n", got)
+}
 
 // Cases use t.Chdir and therefore stay sequential.
 func TestFormatModesMatchBuf(t *testing.T) {
