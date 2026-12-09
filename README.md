@@ -235,7 +235,7 @@ Other flags match buf: `-o/--output`, `--path`, `--exclude-path`, `--disable-sym
 4. Exit codes follow EasyP's contract shared by all commands since v1.0: 0 success, 1 when `--exit-code` finds unformatted files (buf: 100), 2 for parse and other errors (buf: 1), 130 on interrupt.
 5. It runs the system `diff` only for `-d` and only when a file changes. buf runs `diff` in every mode, so without `diff` in PATH plain `buf format`, `-w` and `--exit-code` fail on unformatted files.
 6. Option names written with spaces or comments (`option ( foo . baz ) = 2`) are sorted by their canonical printed name. buf sorts by a key that drops the parenthesised part and then prints the name without spaces, so formatting buf's output reorders the header again; EasyP's output is idempotent.
-7. A comment on its own line before an omitted `,` in a message literal is kept. buf drops it.
+7. Comments next to a separator in a message literal are kept: a comment on its own line before an omitted `,`, or an inline comment before an explicit `,`/`;` (`{ a: 1 /*c*/; b: 2 }`). buf drops them.
 8. A message-literal field written with `=` keeps a space on both sides: `{a = 1}`. buf prints `{a= 1}`.
 9. A compound import path (`import "b" ".proto";`) stays on one line. buf breaks it across lines.
 
