@@ -29,7 +29,12 @@ func (p *printer) printImport(h *syntax.Header, gap gapStyle) {
 	for _, m := range h.Modifiers {
 		p.printToken(m, gapSpace)
 	}
-	p.printExpr(h.Value, gapSpace)
+	if v := h.Value; v != nil && v.Kind == syntax.ExprLiteral && v.IsCompound() {
+		// Deviation 9: buf breaks a compound path across lines.
+		p.printFlatCompoundString(v)
+	} else {
+		p.printExpr(h.Value, gapSpace)
+	}
 	p.printCompactOptions(h.Options)
 	p.printToken(h.Semi, gapInline)
 }

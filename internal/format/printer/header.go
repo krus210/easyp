@@ -76,10 +76,12 @@ func importPath(f *syntax.File, d *syntax.Decl) []byte {
 // followed by the canonical option name.
 //
 // A well-formed name written without whitespace, comments or unclosed
-// parentheses around a name is its own canonical form. Otherwise
-// protocompile's Path.Canonicalized keeps the identifiers and their
-// separators and drops parenthesized components and separators without a
-// name, so ( foo . bar ).baz sorts as ".baz".
+// parentheses around a name is its own canonical form. In a file without
+// syntax errors, a well-formed name with whitespace or comments sorts as
+// printed without its comments: ( foo . bar ).baz as "(foo.bar).baz"
+// (deviation 6). Otherwise protocompile's Path.Canonicalized keeps the
+// identifiers and their separators and drops parenthesized components and
+// separators without a name, so buf sorts ( foo . bar ).baz as ".baz".
 func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 	name := []byte{'0'}
 	if d.Header.Name.IsZero() {
@@ -93,10 +95,24 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 		name[0] = '1'
 	}
 	tight := wellFormed(d.Header.Name)
+	// spaced reports whitespace or comments inside the name. buf then
+	// sorts by the canonicalized path below but prints the name without
+	// the whitespace, so its output sorts differently again. In a file
+	// without syntax errors EasyP sorts such a name by its printed tokens
+	// without comments instead (deviation 6); a broken file is sorted like
+	// buf does.
+	spaced := false
 	for i := start; tight && i < end; i++ {
-		if i > start && (f.IsComment(i) || len(f.Gap(i)) > 0) || unrecognized(f, i) {
+		if unrecognized(f, i) {
 			tight = false
 			break
+		}
+		if i > start && len(f.Gap(i)) > 0 {
+			spaced = true
+		}
+		if f.IsComment(i) {
+			spaced = true
+			continue
 		}
 		m := f.Match(i)
 		if !f.Is(i, "(") || m < 0 {
@@ -113,7 +129,15 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 			tight = false
 		}
 	}
-	if tight {
+	switch {
+	case tight && spaced && len(f.Errors()) == 0:
+		for i := start; i < end; i++ {
+			if !f.IsComment(i) {
+				name = append(name, f.Text(i)...)
+			}
+		}
+		return name
+	case tight && !spaced:
 		for i := start; i < end; i++ {
 			if i > start {
 				name = append(name, f.Gap(i)...)

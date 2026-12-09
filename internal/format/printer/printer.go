@@ -215,12 +215,24 @@ func (p *printer) emitRemainingTrivia(s *scope, i int) {
 	}
 }
 
-// emitCommaTrivia emits the trailing comments of a separator that is not
-// printed.
-func (p *printer) emitCommaTrivia(sep int) {
-	if sep >= 0 {
-		p.emitTrailing(p.tr.trailing(sep))
+// emitCommaTrivia emits the comments of a separator that is not printed:
+// its trailing comments with the modifiers mods applied.
+//
+// buf drops the separator's leading comments (deviation 7). EasyP keeps
+// them, followed by the separator's trailing comments, as comments before
+// the next element, each on its own line: a second run attaches them there
+// and prints them the same way.
+func (p *printer) emitCommaTrivia(sep int, mods ...modifier) {
+	if sep < 0 {
+		return
 	}
+	if leading := p.tr.leading(sep); p.tr.tokens[sep].indexed && hasComment(leading) {
+		p.appendPending(leading)
+		p.appendPending(p.tr.trailing(sep))
+		return
+	}
+	defer p.ctx.with(mods...)()
+	p.emitTrailing(p.tr.trailing(sep))
 }
 
 // flushSlotComments flushes pending slot comments, each on its own line,

@@ -89,6 +89,33 @@ func (p *printer) printCompoundString(e *syntax.Expr) {
 	}
 }
 
+// printFlatCompoundString prints adjacent strings on one line, one space
+// apart: the flat form of printCompoundString's line breaks. It is used for
+// import paths, which buf breaks across lines (deviation 9). Comments
+// between the parts stay inline, `//` ones rewritten as block comments.
+func (p *printer) printFlatCompoundString(e *syntax.Expr) {
+	openTok, closeTok := e.Tok, e.Last
+	slots := p.tr.scope(openTok)
+	restore := p.ctx.with(lineToBlock(true), trailingBlockOnNewLine(false), pairLeadingBlock(false))
+	p.printToken(openTok, gapSpace)
+	part := 0
+	for i := openTok + 1; i < closeTok; i++ {
+		if p.f.IsComment(i) {
+			continue
+		}
+		p.emitTriviaSlot(slots, part)
+		p.printToken(i, gapSpace)
+		part++
+	}
+	p.emitRemainingTrivia(slots, part)
+	p.appendPending(p.tr.leading(closeTok))
+	p.emitTrivia(gapSpace)
+	p.w.text(p.f.Text(closeTok))
+	// The last part's trailing comments follow the caller's policy.
+	restore()
+	p.emitTrailing(p.tr.trailing(closeTok))
+}
+
 func (p *printer) printPrefixed(e *syntax.Expr, gap gapStyle) {
 	p.printToken(e.Tok, gap)
 	// `-32` stays glued unless a comment precedes the operand.
@@ -306,9 +333,7 @@ func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
 			if rewrite {
 				commaMods = append(commaMods, lineToBlock(true), trailingBlockOnNewLine(false))
 			}
-			restore := p.ctx.with(commaMods...)
-			p.emitCommaTrivia(e.Seps[i])
-			restore()
+			p.emitCommaTrivia(e.Seps[i], commaMods...)
 			fieldRestore()
 		}
 		p.emitTriviaSlot(slots, n)
@@ -403,9 +428,11 @@ func (p *printer) printExprField(e *syntax.Expr, gap gapStyle) {
 	}
 	switch {
 	case e.Tok >= 0:
-		// A comment rendering as `*/` before the colon needs a space.
+		// A comment rendering as `*/` before the colon needs a space. An
+		// `=` is spaced on both sides like everywhere else (deviation 8:
+		// buf prints `a= 1`).
 		colonGap := gapInline
-		if hasComment(p.tr.leading(e.Tok)) {
+		if hasComment(p.tr.leading(e.Tok)) || p.f.Is(e.Tok, "=") {
 			colonGap = gapSpace
 		}
 		if e.X != nil {

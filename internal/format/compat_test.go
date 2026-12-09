@@ -31,21 +31,33 @@ var update = flag.Bool("update", false, "regenerate compat corpus expected outpu
 
 const corpusDir = "testdata/compat"
 
-// notIdempotent lists corpus cases on which the reference buf itself is not
-// idempotent. EasyP prints what buf prints, so formatting these cases twice
-// must change the output too; a case that becomes idempotent is removed here.
-var notIdempotent = map[string]string{
-	"header/options_noncanonical.proto": "buf sorts an option name written with spaces by a key without its parenthesized components, then prints the name canonically, so its own output sorts differently",
-}
+// deviationsDir holds EasyP's expected output for the corpus cases on which
+// it deliberately differs from the pinned buf: deviations 6-9 of
+// easyp-tech/easyp#259, buf defects that EasyP fixes instead of reproducing.
+// These files mirror the corpus paths and are the only hand-reviewed
+// expected outputs. The case's own .golden keeps what buf prints, as
+// evidence, and is regenerated like every other one.
+const deviationsDir = "testdata/deviations"
 
-// dropsComments lists corpus cases on which the reference buf itself loses
-// comment text. EasyP prints what buf prints, so the comments invariant
-// expects exactly the listed comments to disappear.
-var dropsComments = map[string][]string{
-	// buf elides the separators of message literal fields and prints only
-	// their trailing comments; a comment on its own line before a `,` is
-	// lost.
-	"upstream/buf/proto2/option/v1/option_message_field.proto": {"Leadingcommenton','"},
+// deviations names the deviation each case under deviationsDir shows. When
+// the pinned buf stops showing it, TestCorpusMatchesReference fails and the
+// case's entry and expected output are removed.
+var deviations = map[string]int{
+	// buf sorts an option name written with spaces by a key without its
+	// parenthesized components, then prints the name canonically, so
+	// formatting its output sorts the header again.
+	"header/options_noncanonical.proto":    6,
+	"header/options_comment_in_name.proto": 6,
+	// buf drops a comment before an omitted `,` or `;` in a message literal.
+	"upstream/buf/proto2/option/v1/option_message_field.proto": 7,
+	"comments/literal_separators.proto":                        7,
+	// buf prints a message literal field written with `=` as `a= 1`.
+	"grammar/literals.proto":                           8,
+	"upstream/protocompile/parser/field/options.proto": 8,
+	// buf breaks a compound import path across lines.
+	"grammar/compound_import.proto":                     9,
+	"upstream/protocompile/parser/import/escapes.proto": 9,
+	"grammar/compound_import_comments.proto":            9,
 }
 
 // duplicatesComments lists corpus cases on which the reference buf prints
@@ -66,6 +78,9 @@ type corpusCase struct {
 	input  string
 	golden string
 	stderr string
+	// deviation is the path of EasyP's hand-reviewed expected output when
+	// the case is listed in deviations, empty otherwise.
+	deviation string
 }
 
 // expected returns the pinned buf's output for the case, or its stderr when
@@ -94,12 +109,16 @@ func corpus(t *testing.T) []corpusCase {
 		if err != nil {
 			return err
 		}
-		cases = append(cases, corpusCase{
+		tc := corpusCase{
 			name:   filepath.ToSlash(name),
 			input:  path,
 			golden: strings.TrimSuffix(path, ".proto") + ".golden",
 			stderr: strings.TrimSuffix(path, ".proto") + ".stderr",
-		})
+		}
+		if _, ok := deviations[tc.name]; ok {
+			tc.deviation = filepath.Join(deviationsDir, strings.TrimSuffix(name, ".proto")+".golden")
+		}
+		cases = append(cases, tc)
 		return nil
 	})
 	require.NoError(t, err)
@@ -143,6 +162,12 @@ func TestCorpusMatchesReference(t *testing.T) {
 			}
 			assert.Empty(t, gotStderr, "the pinned buf formats this input; regenerate the expected output")
 			assert.Equal(t, string(want), string(golden), "expected output differs from the pinned buf; regenerate it, never edit it by hand")
+			if tc.deviation != "" {
+				easyp, err := os.ReadFile(tc.deviation)
+				require.NoError(t, err)
+				assert.NotEqual(t, string(easyp), string(want),
+					"the pinned buf no longer shows deviation %d here; remove the case from deviations and its expected output from %s", deviations[tc.name], deviationsDir)
+			}
 		})
 	}
 }
@@ -151,7 +176,9 @@ func TestCorpusMatchesReference(t *testing.T) {
 // pinned buf did with it. A rejected input fails with buf's position of the
 // first error (deviation 3). A formatted input is printed exactly like buf,
 // unless buf's output loses an identifier, keyword, number or string of the
-// input, in which case EasyP fails instead (deviation 2).
+// input, in which case EasyP fails instead (deviation 2), or the case shows
+// one of buf's defects (deviations 6-9), in which case EasyP prints its
+// hand-reviewed expected output from deviationsDir.
 func TestCorpusFormatsLikeReference(t *testing.T) {
 	t.Parallel()
 
@@ -179,6 +206,12 @@ func TestCorpusFormatsLikeReference(t *testing.T) {
 				return
 			}
 			require.NoError(t, formatErr)
+			if tc.deviation != "" {
+				bufOut := want
+				want, err = os.ReadFile(tc.deviation)
+				require.NoError(t, err)
+				require.NotEqual(t, string(bufOut), string(want), "buf no longer shows deviation %d here", deviations[tc.name])
+			}
 			assert.Equal(t, string(want), string(got))
 
 			if len(parsed.Errors()) > 0 {
@@ -188,13 +221,35 @@ func TestCorpusFormatsLikeReference(t *testing.T) {
 			}
 			again, err := format.Source(got)
 			require.NoError(t, err)
-			if reason, ok := notIdempotent[tc.name]; ok {
-				assert.NotEqual(t, string(got), string(again), "case became idempotent; remove it from notIdempotent (%s)", reason)
-				return
-			}
 			assert.Equal(t, string(got), string(again), "formatting is not idempotent")
 		})
 	}
+}
+
+// TestDeviationsAreListed checks that deviationsDir holds an expected output
+// exactly for the cases listed in deviations, each of which buf formats.
+func TestDeviationsAreListed(t *testing.T) {
+	t.Parallel()
+	listed := map[string]bool{}
+	for _, tc := range corpus(t) {
+		if tc.deviation == "" {
+			continue
+		}
+		listed[filepath.ToSlash(tc.deviation)] = true
+		_, err := os.Stat(tc.golden)
+		require.NoError(t, err, "%s: deviations apply to inputs the pinned buf formats", tc.name)
+	}
+	require.Len(t, listed, len(deviations), "every case listed in deviations must be in the corpus")
+	err := filepath.WalkDir(deviationsDir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		assert.True(t, listed[filepath.ToSlash(path)], "%s: its case is not listed in deviations", path)
+		delete(listed, filepath.ToSlash(path))
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Empty(t, listed, "cases listed in deviations without an expected output")
 }
 
 // firstErrorPosition returns "line:column" of the first diagnostic buf
@@ -225,10 +280,7 @@ func TestCorpusKeepsComments(t *testing.T) {
 			if err != nil {
 				t.Skip("EasyP does not format this input")
 			}
-			want := slices.DeleteFunc(commentTexts(t, input), func(text string) bool {
-				return slices.Contains(dropsComments[tc.name], text)
-			})
-			want = append(want, duplicatesComments[tc.name]...)
+			want := append(commentTexts(t, input), duplicatesComments[tc.name]...)
 			slices.Sort(want)
 			assert.Equal(t, want, commentTexts(t, got))
 		})
