@@ -242,6 +242,8 @@ Other flags match buf: `-o/--output`, `--path`, `--exclude-path`, `--disable-sym
 
 Deviations 6–9 are buf defects: EasyP does not reproduce them, so on those inputs its output differs from buf's.
 
+Formatting is idempotent for files without syntax errors. A file with syntax errors that still formats is printed exactly like buf, even where buf itself is not idempotent (for `A A=/**/<` buf adds another `/**/` on every run); deviation 6 is the exception and is idempotent in every file.
+
 Known differences that are not part of the output contract:
 
 - Usage errors (unknown or malformed flags, more than one path, bad flag combinations, `--path` outside the input, unreadable paths) print one `Failure: <message>` line in EasyP's wording and nothing on stdout, with exit 2; buf's usage text and exact messages are not reproduced.

@@ -196,6 +196,8 @@ Deviations from buf, all intentional:
 
 Deviations 6–9 are buf defects: EasyP does not reproduce them, so on those inputs its output differs from buf's. The corpus keeps buf's output for each such case next to EasyP's hand-reviewed expected output in [internal/format/testdata/deviations](../internal/format/testdata/deviations); a test fails when buf stops showing the defect, so the deviation can be dropped.
 
+Formatting is idempotent for files without syntax errors: formatting the output again changes nothing. A file with syntax errors that still formats is printed exactly like buf, even where buf itself is not idempotent (for <code>A A=/**/&lt;</code> buf adds another <code>/**/</code> on every run). The exception is deviation 6, whose option order is idempotent in every file.
+
 Known differences that are not part of the output contract:
 
 - Usage errors (unknown or malformed flags, more than one path, bad flag combinations, <code>--path</code> outside the input, unreadable paths) print one <code>Failure: &lt;message&gt;</code> line in EasyP's wording and nothing on stdout, with exit 2; buf's usage text and exact messages are not reproduced.

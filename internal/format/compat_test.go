@@ -221,8 +221,11 @@ func TestCorpusFormatsLikeReference(t *testing.T) {
 			assert.Equal(t, string(want), string(got))
 
 			if len(parsed.Errors()) > 0 {
-				// What buf prints for a broken input may be broken again
-				// and format differently a second time.
+				// Idempotence is guaranteed only for files without
+				// syntax errors (.spec/CLI.md): a broken file prints
+				// exactly like buf, even where buf itself is not
+				// idempotent. Deviation 6 is checked separately by
+				// TestDeviation6IsIdempotentInBrokenFiles.
 				return
 			}
 			again, err := format.Source(got)
