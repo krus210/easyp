@@ -219,7 +219,7 @@ breaking:
 
 ## Formatting
 
-`easyp format` prints `.proto` files formatted byte for byte like `buf format` of the reference version, buf v1.75.0 (protocompile `56248e8`). It needs no configuration or network access and does not resolve imports. Flags go before the path.
+`easyp format` prints `.proto` files formatted byte for byte like `buf format` of the reference version, buf v1.75.0 (protocompile `56248e8`), except for the nine deviations below. It needs no configuration or network access and does not resolve imports. Flags go before the path.
 
 ```sh
 easyp format                     # print the formatted files of the current directory
@@ -229,11 +229,23 @@ easyp format -d --exit-code api  # print a diff; exit 1 if anything is unformatt
 
 Other flags match buf: `-o/--output`, `--path`, `--exclude-path`, `--disable-symlinks`, `--stdin-filepath`. Intentional differences from buf:
 
-1. Without a path, `easyp_vendor`, `node_modules`, hidden directories and nested Git repositories are skipped. An explicit path is formatted like buf does.
-2. A file with syntax errors whose formatted output would lose code (buf v1.71.0 and later drop it silently) fails instead of being formatted.
-3. Parse errors print `Failure: path:line:col:message` at buf's position of the first error; the message text is EasyP's own.
-4. Exit codes follow EasyP: 1 for unformatted files with `--exit-code` (buf: 100), 2 for errors (buf: 1).
-5. The system `diff` is needed only for `-d`; buf needs it in every mode.
+1. Without an explicit path, it skips `easyp_vendor`, `node_modules`, hidden directories and nested Git repositories, as other EasyP commands do. Hidden `.proto` files (e.g. `.foo.proto`) outside skipped directories are formatted, as in buf.
+2. It never loses source: if formatting a file with syntax errors would drop an identifier, keyword, number or string, it fails with exit 2 and leaves the file untouched.
+3. For files buf rejects, it matches the `Failure:` prefix and the file:line:column of the first error; the message text is EasyP's own.
+4. Exit codes follow EasyP's contract shared by all commands since v1.0: 0 success, 1 when `--exit-code` finds unformatted files (buf: 100), 2 for parse and other errors (buf: 1), 130 on interrupt.
+5. It runs the system `diff` only for `-d` and only when a file changes. buf runs `diff` in every mode, so without `diff` in PATH plain `buf format`, `-w` and `--exit-code` fail on unformatted files.
+6. Option names written with spaces or comments (`option ( foo . baz ) = 2`) are sorted by their canonical printed name. buf sorts by a key that drops the parenthesised part and then prints the name without spaces, so formatting buf's output reorders the header again; EasyP's output is idempotent.
+7. A comment on its own line before an omitted `,` in a message literal is kept. buf drops it.
+8. A message-literal field written with `=` keeps a space on both sides: `{a = 1}`. buf prints `{a= 1}`.
+9. A compound import path (`import "b" ".proto";`) stays on one line. buf breaks it across lines.
+
+Deviations 6–9 are buf defects: EasyP does not reproduce them, so on those inputs its output differs from buf's.
+
+Known differences that are not part of the output contract:
+
+- Usage errors (bad flag combinations, `--path` outside the input, unreadable paths) print one `Failure: <message>` line in EasyP's wording with exit 2; buf's usage text and exact messages are not reproduced.
+- Flags must come before the path argument (`easyp format -w dir`), like every EasyP command.
+- An explicitly given symlinked `.proto` file is always formatted; buf may skip it when another symlink already reached the same target.
 
 Like buf, `-d` runs the system `diff -u`. EasyP is faster than buf on a single file, on its own testdata and on googleapis; see [benchmarks](docs/benchmarks/format.md). The full contract is in [.spec/CLI.md](.spec/CLI.md#easyp-format-flags-path).
 

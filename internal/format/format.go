@@ -1,5 +1,6 @@
 // Package format prints Protocol Buffers sources byte for byte like the
-// pinned reference buf format (see package reference). Tokens come from the
+// pinned reference buf format (see package reference), except where buf has
+// a defect EasyP fixes (deviations 6-9 in .spec/CLI.md). Tokens come from the
 // easyprotoc lexer, package syntax builds the lossless tree and package
 // printer prints it.
 package format
