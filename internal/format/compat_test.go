@@ -63,6 +63,7 @@ var deviations = map[string]int{
 	"grammar/compound_import.proto":                     9,
 	"upstream/protocompile/parser/import/escapes.proto": 9,
 	"grammar/compound_import_comments.proto":            9,
+	"broken/fuzz_compound_import_in_block.proto":        9,
 }
 
 // duplicatesComments lists corpus cases on which the reference buf prints

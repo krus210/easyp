@@ -49,50 +49,57 @@ func (d deviations) first() int {
 // separator, `=` in a message literal field, a compound import path.
 func findDeviations(f *syntax.File) deviations {
 	d := deviations{found: map[int]bool{}}
-	walkDeviations(f, func(n, tok int) {
+	walkDeviations(f, func(n, first, _ int) {
 		d.found[n] = true
 		if n == 7 {
-			d.comments = append(d.comments, f.Text(tok))
+			d.comments = append(d.comments, f.Text(first))
 		}
 	})
 	return d
 }
 
-// walkDeviations calls visit for every deviation fragment of f: for
-// deviation 6 with the first token of the option name, for 7 with each
-// comment before a separator, for 8 with the `=` token, for 9 with the
-// first string of the import path.
-func walkDeviations(f *syntax.File, visit func(n, tok int)) {
+// walkDeviations calls visit with the first and last token of every
+// deviation fragment of f: for deviation 6 the option name, for 7 each
+// comment before a separator, for 8 the `=` token, for 9 the strings of the
+// import path.
+func walkDeviations(f *syntax.File, visit func(n, first, last int)) {
 	walkDicts(f, func(e *syntax.Expr) {
 		for i := range e.Elems {
 			field := &e.Elems[i]
 			if field.Kind == syntax.ExprField && field.Tok >= 0 && f.Is(field.Tok, "=") {
-				visit(8, field.Tok)
+				visit(8, field.Tok, field.Tok)
 			}
 			// Comments before an explicit separator, also with
 			// unrecognized bytes between them, which are not printed.
 			if sep := e.Seps[i]; sep > 0 {
 				for c := sep - 1; c > 0 && f.IsSkippable(c); c-- {
 					if f.IsComment(c) {
-						visit(7, c)
+						visit(7, c, c)
 					}
 				}
 			}
 		}
 	})
-	for i := range f.Decls {
-		d := &f.Decls[i]
-		h := d.Header
-		if h == nil {
-			continue
-		}
-		if v := h.Value; d.Kind == syntax.DeclImport && v != nil && v.IsCompound() {
-			visit(9, v.Tok)
-		}
-		if d.Kind == syntax.DeclOption && spacedName(f, h.Name) {
-			visit(6, h.Name.First())
+	var decls func(ds []syntax.Decl, top bool)
+	decls = func(ds []syntax.Decl, top bool) {
+		for i := range ds {
+			d := &ds[i]
+			if d.Body != nil {
+				decls(d.Body.Decls, false)
+			}
+			h := d.Header
+			if h == nil {
+				continue
+			}
+			if v := h.Value; d.Kind == syntax.DeclImport && v != nil && v.IsCompound() {
+				visit(9, v.Tok, v.Last)
+			}
+			if top && d.Kind == syntax.DeclOption && spacedName(f, h.Name) {
+				visit(6, h.Name.First(), h.Name.Last())
+			}
 		}
 	}
+	decls(f.Decls, true)
 }
 
 // walkDicts calls visit for every message literal of f, outer ones first.
@@ -151,7 +158,7 @@ func (d deviations) mask(out []byte) []byte {
 		return out
 	}
 	var cut []byteRange
-	walkDeviations(f, func(n, tok int) {
+	walkDeviations(f, func(n, tok, last int) {
 		switch {
 		case n == 8 && d.found[8]:
 			_, end := f.Span(tok - 1)
@@ -166,7 +173,7 @@ func (d deviations) mask(out []byte) []byte {
 				before--
 			}
 			_, start := f.Span(before)
-			_, end := f.Span(f.Decls[declOf(f, tok)].Header.Value.Last)
+			_, end := f.Span(last)
 			cut = append(cut, byteRange{start, end})
 		}
 	})
@@ -178,16 +185,6 @@ func (d deviations) mask(out []byte) []byte {
 		masked = sortOptions(masked)
 	}
 	return masked
-}
-
-// declOf returns the index of the top-level declaration holding tok.
-func declOf(f *syntax.File, tok int) int {
-	for i, d := range f.Decls {
-		if d.Start <= tok && tok < d.End {
-			return i
-		}
-	}
-	return -1
 }
 
 // droppedComments returns the ranges to cut from the message literals of f
