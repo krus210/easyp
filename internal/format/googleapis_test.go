@@ -36,7 +36,9 @@ const googleapisEnv = "EASYP_FORMAT_GOOGLEAPIS"
 
 // TestGoogleapisMatchesManifest checks that easyp format prints every file of
 // the pinned googleapis checkout exactly like the pinned buf, by comparing
-// output hashes with the stored manifest; buf itself is not needed.
+// output hashes with the stored manifest; buf itself is not needed. No file
+// of the pinned commit hits the buf defects EasyP fixes (deviations 6-9),
+// so every hash is buf's.
 func TestGoogleapisMatchesManifest(t *testing.T) {
 	dir := os.Getenv(googleapisEnv)
 	if dir == "" {
