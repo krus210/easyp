@@ -343,9 +343,10 @@ func (w *walker) visit(walkPath, resolved string, viaLink bool, info fs.FileInfo
 }
 
 // skipsTarget reports whether the symlink reached at walkPath, resolving to
-// target, is left out. A target below the root is skipped when the walk would
-// skip it if reached directly, that is when a directory on its way from the
-// root is skipped; a directory outside the root is skipped by its own name.
+// target, is left out: when any directory the target lies in or is, below
+// the deepest directory shared with the root, is skipped. For a target below
+// the root these are the directories the walk would skip if it reached the
+// target directly; for a target outside the root, those of its own branch.
 func (w *walker) skipsTarget(walkPath, target string, isDir bool) bool {
 	if w.skipTarget == nil {
 		return false
@@ -354,13 +355,19 @@ func (w *walker) skipsTarget(walkPath, target string, isDir bool) bool {
 	if !isDir {
 		dir = filepath.Dir(target)
 	}
-	if !containsPath(w.resolvedRoot, dir) {
-		return isDir && w.skipTarget(walkPath, dir)
+	shared := w.resolvedRoot
+	for !containsPath(shared, dir) && filepath.Dir(shared) != shared {
+		shared = filepath.Dir(shared)
 	}
-	for ; dir != w.resolvedRoot; dir = filepath.Dir(dir) {
+	for dir != shared {
 		if w.skipTarget(walkPath, dir) {
 			return true
 		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
 	}
 	return false
 }

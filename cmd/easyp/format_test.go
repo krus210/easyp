@@ -170,3 +170,52 @@ func TestFormatWithoutPathSkipsSymlinksIntoSkippedDirectories(t *testing.T) {
 		assert.Equal(t, unformattedProto, string(content), rel)
 	}
 }
+
+// Deviation 1 applies to every directory a symlink target lies in, also
+// outside the working directory: links to a file or a subdirectory inside a
+// sibling skipped directory leave the dependency untouched.
+func TestFormatWithoutPathSkipsSymlinksIntoSkippedDirectoriesOutsideRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	ws := filepath.Join(tmp, "ws")
+	skipped := []string{
+		"sibling/node_modules/pkg/f.proto",
+		"sibling/node_modules/pkg/sub/s.proto",
+		"sibling/easyp_vendor/dep/v.proto",
+		"sibling/.cache/deep/h.proto",
+		"repo/r.proto",
+	}
+	for _, rel := range skipped {
+		writeCLITestFile(t, tmp, rel, unformattedProto)
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(tmp, "repo", ".git"), 0o700))
+	writeCLITestFile(t, tmp, "shared/s.proto", unformattedProto)
+	writeCLITestFile(t, ws, "ok.proto", formattedProto)
+	links := map[string]string{
+		"flink.proto": "../sibling/node_modules/pkg/f.proto",
+		"dlink":       "../sibling/node_modules/pkg/sub",
+		"vlink":       "../sibling/easyp_vendor/dep",
+		"hlink":       "../sibling/.cache/deep",
+		"rlink.proto": "../repo/r.proto",
+		"shared":      "../shared",
+	}
+	for name, target := range links {
+		require.NoError(t, os.Symlink(target, filepath.Join(ws, name)))
+	}
+
+	code, stdout, stderr := runFormat(t, ws, "-w")
+
+	assert.Equal(t, api.ExitCodeOK, code, stderr)
+	assert.Empty(t, stdout)
+	for _, rel := range skipped {
+		content, err := os.ReadFile(filepath.Join(tmp, rel))
+		require.NoError(t, err)
+		assert.Equal(t, unformattedProto, string(content), rel)
+	}
+	content, err := os.ReadFile(filepath.Join(tmp, "shared", "s.proto"))
+	require.NoError(t, err)
+	assert.Equal(t, formattedProto, string(content), "a link outside skipped directories is still followed")
+}
