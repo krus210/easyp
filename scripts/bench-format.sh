@@ -9,6 +9,12 @@
 #   testdata    EasyP's own testdata/ directory
 #   googleapis  the whole googleapis checkout
 #
+# Each dataset runs in two scenarios: "unformatted", the files as they are,
+# and "formatted", a copy of the same files rewritten by `buf format -w`, so
+# that no file changes. On unformatted input buf runs the system diff once
+# per changed file, which dominates its time; the formatted scenario compares
+# the formatters alone.
+#
 # Environment:
 #   BUF        path to the buf binary (default: buf in PATH); its version must
 #              equal the pin in internal/format/reference/reference.json
@@ -62,8 +68,19 @@ DATASETS=(
   "googleapis|$GOOGLEAPIS|."
 )
 
+SCENARIOS=(unformatted formatted)
+
 files() {
   if [ -f "$1/$2" ]; then echo 1; else find "$1/$2" -name '*.proto' | wc -l | tr -d ' '; fi
+}
+
+# scenario_dir SCENARIO NAME DIR prints the working directory of a dataset in
+# a scenario: the dataset itself, or its formatted copy under $WORK.
+scenario_dir() {
+  case "$1" in
+    unformatted) echo "$3" ;;
+    formatted) echo "$WORK/formatted/$2" ;;
+  esac
 }
 
 if [ -n "${RESULTS:-}" ]; then
@@ -76,20 +93,41 @@ else
   EASYP="$WORK/easyp"
   (cd "$REPO" && go build -o "$EASYP" ./cmd/easyp)
 
-  # The benchmark is only meaningful if both tools succeed with the same output.
+  # The formatted scenario runs on a copy of each dataset, without Git
+  # metadata, rewritten by the reference buf.
   for ds in "${DATASETS[@]}"; do
     IFS='|' read -r name dir arg <<<"$ds"
-    (cd "$dir" && "$EASYP" format "$arg" >"$WORK/$name.easyp") || die "easyp format failed on $name"
-    (cd "$dir" && "$BUF" format "$arg" >"$WORK/$name.buf") || die "buf format failed on $name"
-    cmp -s "$WORK/$name.easyp" "$WORK/$name.buf" || die "outputs differ on $name"
+    copy="$WORK/formatted/$name"
+    mkdir -p "$copy"
+    (cd "$dir" && tar -cf - --exclude .git "$arg") | (cd "$copy" && tar -xf -)
+    (cd "$copy" && "$BUF" format -w "$arg") || die "buf format -w failed on $name"
   done
 
-  for ds in "${DATASETS[@]}"; do
-    IFS='|' read -r name dir arg <<<"$ds"
-    (cd "$dir" && hyperfine --style basic --shell=none --warmup "$WARMUP" --runs "$RUNS" \
-      --export-json "$WORK/$name.json" \
-      -n buf "$BUF format $arg" \
-      -n easyp "$EASYP format $arg") >&2
+  # The benchmark is only meaningful if both tools succeed with the same
+  # output, and if the formatted copies need no change.
+  for scenario in "${SCENARIOS[@]}"; do
+    for ds in "${DATASETS[@]}"; do
+      IFS='|' read -r name dir arg <<<"$ds"
+      run_dir=$(scenario_dir "$scenario" "$name" "$dir")
+      out="$WORK/$name.$scenario"
+      (cd "$run_dir" && "$EASYP" format "$arg" >"$out.easyp") || die "easyp format failed on $name ($scenario)"
+      (cd "$run_dir" && "$BUF" format "$arg" >"$out.buf") || die "buf format failed on $name ($scenario)"
+      cmp -s "$out.easyp" "$out.buf" || die "outputs differ on $name ($scenario)"
+      if [ "$scenario" = formatted ]; then
+        (cd "$run_dir" && "$EASYP" format --exit-code "$arg" >/dev/null) || die "$name ($scenario) is not formatted"
+      fi
+    done
+  done
+
+  for scenario in "${SCENARIOS[@]}"; do
+    for ds in "${DATASETS[@]}"; do
+      IFS='|' read -r name dir arg <<<"$ds"
+      (cd "$(scenario_dir "$scenario" "$name" "$dir")" &&
+        hyperfine --style basic --shell=none --warmup "$WARMUP" --runs "$RUNS" \
+          --export-json "$WORK/$name.$scenario.json" \
+          -n buf "$BUF format $arg" \
+          -n easyp "$EASYP format $arg") >&2
+    done
   done
 fi
 
@@ -135,16 +173,19 @@ cat <<EOF
 | Cores | $(getconf _NPROCESSORS_ONLN) |
 | Runs | warmup $WARMUP, $RUNS runs |
 
-| Dataset | Files | buf median, ms | easyp median, ms | easyp / buf | buf mean ± σ, ms | easyp mean ± σ, ms | buf min–max, ms | easyp min–max, ms |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Dataset | Scenario | Files | buf median, ms | easyp median, ms | easyp / buf | buf mean ± σ, ms | easyp mean ± σ, ms | buf min–max, ms | easyp min–max, ms |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 EOF
 
 for ds in "${DATASETS[@]}"; do
   IFS='|' read -r name dir arg <<<"$ds"
-  IFS=$'\t' read -r bmed bmean bsd bmin bmax < <(stats buf "$WORK/$name.json")
-  IFS=$'\t' read -r emed emean esd emin emax < <(stats easyp "$WORK/$name.json")
-  ratio=$(jq -n "$emed / $bmed * 1000 | round / 1000")
-  printf '| %s | %s | %s | %s | %s | %s ± %s | %s ± %s | %s–%s | %s–%s |\n' \
-    "$name" "$(files "$dir" "$arg")" "$bmed" "$emed" "$ratio" \
-    "$bmean" "$bsd" "$emean" "$esd" "$bmin" "$bmax" "$emin" "$emax"
+  for scenario in "${SCENARIOS[@]}"; do
+    json="$WORK/$name.$scenario.json"
+    IFS=$'\t' read -r bmed bmean bsd bmin bmax < <(stats buf "$json")
+    IFS=$'\t' read -r emed emean esd emin emax < <(stats easyp "$json")
+    ratio=$(jq -n "$emed / $bmed * 1000 | round / 1000")
+    printf '| %s | %s | %s | %s | %s | %s | %s ± %s | %s ± %s | %s–%s | %s–%s |\n' \
+      "$name" "$scenario" "$(files "$dir" "$arg")" "$bmed" "$emed" "$ratio" \
+      "$bmean" "$bsd" "$emean" "$esd" "$bmin" "$bmax" "$emin" "$emax"
+  done
 done
