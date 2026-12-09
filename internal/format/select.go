@@ -30,7 +30,20 @@ func selectFiles(opts Options) ([]selected, error) {
 		input = "."
 	}
 	abs := resolve(opts.Root, input)
-	if filepath.Ext(input) == ".proto" {
+	isFile := filepath.Ext(input) == ".proto"
+	if opts.DisableSymlinks {
+		// Without symlinks a directory reached through a symlink holds no
+		// files (deviation 10: buf refuses only a symlinked direct parent
+		// of a .proto file input).
+		dir, dirInput := abs, input
+		if isFile {
+			dir, dirInput = filepath.Dir(abs), filepath.Dir(input)
+		}
+		if symlinkedDir(filepath.Clean(opts.Root), dir) {
+			return nil, failuref(`Module "path: "%s"" had no .proto files`, modulePath(dirInput))
+		}
+	}
+	if isFile {
 		return selectProtoFile(opts, input, abs)
 	}
 
@@ -112,14 +125,6 @@ func selectProtoFile(opts Options, input, abs string) ([]selected, error) {
 	if len(opts.ExcludePaths) > 0 {
 		return nil, failuref("--exclude-path is not valid for use with .proto file references")
 	}
-	if opts.DisableSymlinks {
-		// buf reads a .proto file input from its directory; without
-		// symlinks a symlinked directory holds no files.
-		dirInput := filepath.Dir(input)
-		if dirInfo, err := os.Lstat(filepath.Dir(abs)); err == nil && dirInfo.Mode()&fs.ModeSymlink != 0 {
-			return nil, failuref(`Module "path: "%s"" had no .proto files`, modulePath(dirInput))
-		}
-	}
 	info, err := os.Lstat(abs)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -140,6 +145,23 @@ func selectProtoFile(opts Options, input, abs string) ([]selected, error) {
 		return nil, nil
 	}
 	return []selected{{path: abs, display: input, rel: filepath.Base(abs)}}, nil
+}
+
+// symlinkedDir reports whether dir, or a directory between root and dir, is
+// a symlink. root itself is not checked; for a dir outside root only dir is.
+func symlinkedDir(root, dir string) bool {
+	for dir != root {
+		info, err := os.Lstat(dir)
+		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir || !containsPath(root, parent) {
+			return false
+		}
+		dir = parent
+	}
+	return false
 }
 
 // validateTargeting rejects --path and --exclude-path combinations like buf.

@@ -2,7 +2,13 @@ package main
 
 import (
 	"path/filepath"
+	"runtime"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/easyp-tech/easyp/internal/api"
 )
 
 // Cases use t.Chdir and therefore stay sequential.
@@ -73,11 +79,53 @@ func TestFormatSelectionMatchesBuf(t *testing.T) {
 		// disabled a symlinked directory holds no files.
 		{name: "write file below symlinked dir disabled", files: map[string]string{"ext/f.proto": "message.proto"}, links: map[string]string{"ws/alias": "../ext"}, cwd: "ws", args: []string{"-w", "--disable-symlinks", "alias/f.proto"}},
 		{name: "write file below symlinked dir", files: map[string]string{"ext/f.proto": "message.proto"}, links: map[string]string{"ws/alias": "../ext"}, cwd: "ws", args: []string{"-w", "alias/f.proto"}},
-		{name: "write file two levels below symlinked dir disabled", files: map[string]string{"ext/sub/f.proto": "message.proto"}, links: map[string]string{"ws/alias": "../ext"}, cwd: "ws", args: []string{"-w", "--disable-symlinks", "alias/sub/f.proto"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assertFormatLikeBuf(t, tc)
+		})
+	}
+}
+
+// Deviation 10: with --disable-symlinks an explicit path is refused when any
+// directory between the working directory and the file is a symlink. buf
+// refuses only a symlinked direct parent and otherwise formats, and with -w
+// rewrites, the file outside the working directory. Each case first checks
+// that buf still does so; when it stops, the deviation can be dropped.
+//
+// Cases use t.Chdir and therefore stay sequential.
+func TestFormatDeviation10RefusesSymlinkedAncestors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	files := map[string]string{"ext/sub/f.proto": "message.proto"}
+	links := map[string]string{"ws/alias": "../ext"}
+	cases := []struct {
+		name    string
+		args    []string
+		failure string
+	}{
+		{name: "write file", args: []string{"-w", "--disable-symlinks", "alias/sub/f.proto"}, failure: `Module "path: "alias/sub"" had no .proto files`},
+		{name: "print file", args: []string{"--disable-symlinks", "alias/sub/f.proto"}, failure: `Module "path: "alias/sub"" had no .proto files`},
+		{name: "absolute file", args: []string{"-w", "--disable-symlinks", rootPlaceholder + "/ws/alias/sub/f.proto"}, failure: `Module "path: "."" had no .proto files`},
+		{name: "directory", args: []string{"-w", "--disable-symlinks", "alias/sub"}, failure: `Module "path: "alias/sub"" had no .proto files`},
+		{name: "path", args: []string{"-w", "--disable-symlinks", "--path", "alias/sub"}, failure: `Module "path: "."" had no .proto files`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tc := formatModeCase{name: c.name, files: files, links: links, cwd: "ws", args: c.args}
+			untouched := snapshotTree(t, layoutFormatCase(t, tc))
+
+			buf := runBufFormatCase(t, tc)
+			require.Equal(t, api.ExitCodeOK, buf.code, "buf no longer formats through a symlinked ancestor; drop deviation 10: %s", buf.stderr)
+			require.True(t, buf.stdout != "" || buf.tree["ext/sub/f.proto"] != untouched["ext/sub/f.proto"],
+				"buf no longer formats through a symlinked ancestor; drop deviation 10")
+
+			got := runEasypFormatCase(t, tc)
+			assert.Equal(t, api.ExitCodeError, got.code)
+			assert.Empty(t, got.stdout)
+			assert.Equal(t, "Failure: "+c.failure+"\n", got.stderr)
+			assert.Equal(t, untouched, got.tree, "files after the run")
 		})
 	}
 }

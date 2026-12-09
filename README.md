@@ -219,7 +219,7 @@ breaking:
 
 ## Formatting
 
-`easyp format` prints `.proto` files formatted byte for byte like `buf format` of the reference version, buf v1.75.0 (protocompile `56248e8`), except for the nine deviations below. It needs no configuration or network access and does not resolve imports. Flags go before the path.
+`easyp format` prints `.proto` files formatted byte for byte like `buf format` of the reference version, buf v1.75.0 (protocompile `56248e8`), except for the ten deviations below. It needs no configuration or network access and does not resolve imports. Flags go before the path.
 
 ```sh
 easyp format                     # print the formatted files of the current directory
@@ -238,6 +238,7 @@ Other flags match buf: `-o/--output`, `--path`, `--exclude-path`, `--disable-sym
 7. Comments next to a separator in a message literal are kept: a comment on its own line before an omitted `,`, or an inline comment before an explicit `,`/`;` (`{ a: 1 /*c*/; b: 2 }`). buf drops them.
 8. A message-literal field written with `=` keeps a space on both sides: `{a = 1}`. buf prints `{a= 1}`.
 9. A compound import path (`import "b" ".proto";`) stays on one line. buf breaks it across lines.
+10. With `--disable-symlinks`, an explicit path is refused when any directory on the way to the file is a symlink, not only its direct parent; buf formats `alias/sub/f.proto` through a symlinked `alias` and can rewrite a file outside the chosen tree.
 
 Deviations 6–9 are buf defects: EasyP does not reproduce them, so on those inputs its output differs from buf's.
 
