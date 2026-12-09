@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -41,27 +40,19 @@ func TestFormatWriteKeepsUnchangedFilesUntouched(t *testing.T) {
 	assert.False(t, stat("a/x.proto").ModTime().Equal(old), "unformatted file was not rewritten")
 }
 
-// buildFormatBinary compiles ./cmd/easyp once per test binary.
-var buildFormatBinary = sync.OnceValues(func() (string, error) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", os.ErrNotExist
-	}
-	binDir, err := os.MkdirTemp("", "easyp-format-build")
-	if err != nil {
-		return "", err
-	}
-	binPath := filepath.Join(binDir, "easyp")
+// buildFormatBinary compiles ./cmd/easyp into a temporary directory removed
+// when t ends.
+func buildFormatBinary(t *testing.T) string {
+	t.Helper()
+	binPath := filepath.Join(t.TempDir(), "easyp")
 	if runtime.GOOS == "windows" {
 		binPath += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", binPath, ".")
-	build.Dir = filepath.Dir(thisFile)
-	if out, err := build.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("go build: %w: %s", err, out)
-	}
-	return binPath, nil
-})
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binPath, ".")
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, "go build: %s", out)
+	return binPath
+}
 
 // TestFormatBinaryExitCodes checks the exit codes of deviation 4 through the
 // real process exit, where buf returns 100 and 1.
@@ -69,8 +60,7 @@ func TestFormatBinaryExitCodes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the easyp binary")
 	}
-	binPath, err := buildFormatBinary()
-	require.NoError(t, err)
+	binPath := buildFormatBinary(t)
 
 	cases := []struct {
 		name       string
