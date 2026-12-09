@@ -533,6 +533,9 @@ func (p *parser) legalizeLiterals(parent, e *Expr, option bool) {
 			}
 			p.legalizeLiterals(kv, kv.Y, option)
 		}
+	case ExprRange, ExprField:
+		// protocompile's legalizeValue accepts no other kind of value.
+		p.errorAt(e.First(), "unexpected expression")
 	}
 }
 
