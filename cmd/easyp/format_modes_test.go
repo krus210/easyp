@@ -204,8 +204,23 @@ func assertFormatLikeBuf(t *testing.T, tc formatModeCase) {
 	got := runEasypFormatCase(t, tc)
 	assert.Equal(t, want.code, got.code, "exit code; easyp stderr: %s", got.stderr)
 	assert.Equal(t, want.stdout, got.stdout, "stdout")
-	assert.Equal(t, want.stderr, got.stderr, "stderr")
+	if want.code == api.ExitCodeError && !tc.noDiffProgram {
+		assertUsageFailure(t, want.stderr, got.stderr)
+	} else {
+		assert.Equal(t, want.stderr, got.stderr, "stderr")
+	}
 	assert.Equal(t, want.tree, got.tree, "files after the run")
+}
+
+// assertUsageFailure compares the stderr of a usage error, which is outside
+// the output contract: EasyP prints one "Failure: <message>" line in its own
+// wording, so only the prefix is compared with buf's.
+func assertUsageFailure(t *testing.T, bufStderr, easypStderr string) {
+	t.Helper()
+	const prefix = "Failure: "
+	assert.True(t, strings.HasPrefix(bufStderr, prefix), "buf stderr: %s", bufStderr)
+	assert.True(t, strings.HasPrefix(easypStderr, prefix), "easyp stderr: %s", easypStderr)
+	assert.Equal(t, 1, strings.Count(easypStderr, "\n"), "easyp prints one failure line: %s", easypStderr)
 }
 
 // workspace with an unformatted file, an already formatted one and a
