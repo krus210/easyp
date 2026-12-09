@@ -88,7 +88,8 @@ func TestFormatSelectionMatchesBuf(t *testing.T) {
 }
 
 // Deviation 10: with --disable-symlinks an explicit path is refused when any
-// directory between the working directory and the file is a symlink. buf
+// directory on the way to the file is a symlink: below the working directory
+// for a path inside it, from the filesystem root for a path outside it. buf
 // refuses only a symlinked direct parent and otherwise formats, and with -w
 // rewrites, the file outside the working directory. Each case first checks
 // that buf still does so; when it stops, the deviation can be dropped.
@@ -99,7 +100,8 @@ func TestFormatDeviation10RefusesSymlinkedAncestors(t *testing.T) {
 		t.Skip("symlinks need privileges on Windows")
 	}
 	files := map[string]string{"ext/sub/f.proto": "message.proto"}
-	links := map[string]string{"ws/alias": "../ext"}
+	// elsewhere is a symlink outside the working directory ws.
+	links := map[string]string{"ws/alias": "../ext", "elsewhere": "ext"}
 	cases := []struct {
 		name    string
 		args    []string
@@ -108,6 +110,9 @@ func TestFormatDeviation10RefusesSymlinkedAncestors(t *testing.T) {
 		{name: "write file", args: []string{"-w", "--disable-symlinks", "alias/sub/f.proto"}, failure: `Module "path: "alias/sub"" had no .proto files`},
 		{name: "print file", args: []string{"--disable-symlinks", "alias/sub/f.proto"}, failure: `Module "path: "alias/sub"" had no .proto files`},
 		{name: "absolute file", args: []string{"-w", "--disable-symlinks", rootPlaceholder + "/ws/alias/sub/f.proto"}, failure: `Module "path: "."" had no .proto files`},
+		{name: "absolute file outside working directory", args: []string{"-w", "--disable-symlinks", rootPlaceholder + "/elsewhere/sub/f.proto"}, failure: `Module "path: "."" had no .proto files`},
+		{name: "relative file outside working directory", args: []string{"-w", "--disable-symlinks", "../elsewhere/sub/f.proto"}, failure: `Module "path: "."" had no .proto files`},
+		{name: "directory outside working directory", args: []string{"-w", "--disable-symlinks", rootPlaceholder + "/elsewhere/sub"}, failure: `Module "path: "."" had no .proto files`},
 		{name: "directory", args: []string{"-w", "--disable-symlinks", "alias/sub"}, failure: `Module "path: "alias/sub"" had no .proto files`},
 		{name: "path", args: []string{"-w", "--disable-symlinks", "--path", "alias/sub"}, failure: `Module "path: "."" had no .proto files`},
 	}

@@ -147,16 +147,19 @@ func selectProtoFile(opts Options, input, abs string) ([]selected, error) {
 	return []selected{{path: abs, display: input, rel: filepath.Base(abs)}}, nil
 }
 
-// symlinkedDir reports whether dir, or a directory between root and dir, is
-// a symlink. root itself is not checked; for a dir outside root only dir is.
+// symlinkedDir reports whether dir, or a directory on the way to it, is a
+// symlink. For a dir inside root these are the directories below root; for
+// one outside root, every directory of its absolute path from the filesystem
+// root (deviation 10).
 func symlinkedDir(root, dir string) bool {
-	for dir != root {
+	inside := containsPath(root, dir)
+	for !inside || dir != root {
 		info, err := os.Lstat(dir)
 		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
 			return true
 		}
 		parent := filepath.Dir(dir)
-		if parent == dir || !containsPath(root, parent) {
+		if parent == dir {
 			return false
 		}
 		dir = parent
