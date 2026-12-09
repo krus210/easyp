@@ -247,7 +247,7 @@ Known differences that are not part of the output contract:
 - Flags must come before the path argument (`easyp format -w dir`), like every EasyP command.
 - An explicitly given symlinked `.proto` file is always formatted; buf may skip it when another symlink already reached the same target.
 
-Like buf, `-d` runs the system `diff -u`. EasyP is faster than buf on a single file, on its own testdata and on googleapis; see [benchmarks](docs/benchmarks/format.md). The full contract is in [.spec/CLI.md](.spec/CLI.md#easyp-format-flags-path).
+Like buf, `-d` runs the system `diff -u`. EasyP is faster than buf on a single file, on its own testdata and on googleapis, on both unformatted and already formatted input; see [benchmarks](docs/benchmarks/format.md). The full contract is in [.spec/CLI.md](.spec/CLI.md#easyp-format-flags-path).
 
 ## Configuration validation
 
