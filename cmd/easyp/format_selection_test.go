@@ -69,6 +69,11 @@ func TestFormatSelectionMatchesBuf(t *testing.T) {
 		{name: "path through symlink disabled", files: map[string]string{"real/r.proto": "message.proto"}, links: map[string]string{"linkdir": "real"}, args: []string{"--disable-symlinks", "--path", "linkdir"}},
 		{name: "write through symlinks", files: map[string]string{"real/r.proto": "message.proto", "real/s.proto": "enum.proto"}, links: map[string]string{"linkdir": "real", "lf.proto": "real/s.proto"}, args: []string{"-w"}},
 		{name: "write symlinks disabled", files: map[string]string{"real/r.proto": "message.proto"}, links: map[string]string{"lf.proto": "real/r.proto"}, args: []string{"-w", "--disable-symlinks", "lf.proto"}},
+		// buf reads a .proto file input from its directory; with symlinks
+		// disabled a symlinked directory holds no files.
+		{name: "write file below symlinked dir disabled", files: map[string]string{"ext/f.proto": "message.proto"}, links: map[string]string{"ws/alias": "../ext"}, cwd: "ws", args: []string{"-w", "--disable-symlinks", "alias/f.proto"}},
+		{name: "write file below symlinked dir", files: map[string]string{"ext/f.proto": "message.proto"}, links: map[string]string{"ws/alias": "../ext"}, cwd: "ws", args: []string{"-w", "alias/f.proto"}},
+		{name: "write file two levels below symlinked dir disabled", files: map[string]string{"ext/sub/f.proto": "message.proto"}, links: map[string]string{"ws/alias": "../ext"}, cwd: "ws", args: []string{"-w", "--disable-symlinks", "alias/sub/f.proto"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

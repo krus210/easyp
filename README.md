@@ -229,7 +229,7 @@ easyp format -d --exit-code api  # print a diff; exit 1 if anything is unformatt
 
 Other flags match buf: `-o/--output`, `--path`, `--exclude-path`, `--disable-symlinks`, `--stdin-filepath`. Intentional differences from buf:
 
-1. Without an explicit path, it skips `easyp_vendor`, `node_modules`, hidden directories and nested Git repositories, as other EasyP commands do. Hidden `.proto` files (e.g. `.foo.proto`) outside skipped directories are formatted, as in buf.
+1. Without an explicit path, it skips `easyp_vendor`, `node_modules`, hidden directories and nested Git repositories, as other EasyP commands do. Hidden `.proto` files (e.g. `.foo.proto`) outside skipped directories are formatted, as in buf. A symlink into a skipped directory is skipped too.
 2. It never loses source: if formatting a file with syntax errors would drop an identifier, keyword, number or string, it fails with exit 2 and leaves the file untouched.
 3. For files buf rejects, it matches the `Failure:` prefix and the file:line:column of the first error; the message text is EasyP's own.
 4. Exit codes follow EasyP's contract shared by all commands since v1.0: 0 success, 1 when `--exit-code` finds unformatted files (buf: 100), 2 for parse and other errors (buf: 1), 130 on interrupt.

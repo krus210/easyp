@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -143,4 +144,29 @@ func TestFormatPrintsNothingWhenAnyFileFails(t *testing.T) {
 	assert.Equal(t, api.ExitCodeError, code)
 	assert.Empty(t, stdout)
 	assert.Contains(t, stderr, "b.proto")
+}
+
+// Deviation 1 applies to where a symlink points: a link into a skipped
+// directory does not bring its files into the default selection.
+func TestFormatWithoutPathSkipsSymlinksIntoSkippedDirectories(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	dir := t.TempDir()
+	writeCLITestFile(t, dir, "node_modules/x.proto", unformattedProto)
+	writeCLITestFile(t, dir, "real/.cache/c.proto", unformattedProto)
+	writeCLITestFile(t, dir, "ok.proto", formattedProto)
+	require.NoError(t, os.Symlink("node_modules", filepath.Join(dir, "alias")))
+	require.NoError(t, os.Symlink(filepath.Join("real", ".cache"), filepath.Join(dir, "cachelink")))
+	require.NoError(t, os.Symlink(filepath.Join("node_modules", "x.proto"), filepath.Join(dir, "x.proto")))
+
+	code, stdout, stderr := runFormat(t, dir, "-w")
+
+	assert.Equal(t, api.ExitCodeOK, code, stderr)
+	assert.Empty(t, stdout)
+	for _, rel := range []string{"node_modules/x.proto", "real/.cache/c.proto"} {
+		content, err := os.ReadFile(filepath.Join(dir, rel))
+		require.NoError(t, err)
+		assert.Equal(t, unformattedProto, string(content), rel)
+	}
 }

@@ -56,13 +56,16 @@ func selectFiles(opts Options) ([]selected, error) {
 		seen:     map[string]struct{}{},
 	}
 	if opts.Path == "" {
-		w.skipDir = func(walkPath string) bool {
-			if slices.ContainsFunc(inside, func(target string) bool {
+		explicit := func(walkPath string) bool {
+			return slices.ContainsFunc(inside, func(target string) bool {
 				return containsPath(walkPath, target) || containsPath(target, walkPath)
-			}) {
-				return false
-			}
-			return workspace.SkipDirectory(abs, walkPath)
+			})
+		}
+		w.skipDir = func(walkPath string) bool {
+			return !explicit(walkPath) && workspace.SkipDirectory(abs, walkPath)
+		}
+		w.skipTarget = func(walkPath, dir string) bool {
+			return !explicit(walkPath) && workspace.SkipDirectory("", dir)
 		}
 	}
 	var files []selected
@@ -108,6 +111,14 @@ func selectProtoFile(opts Options, input, abs string) ([]selected, error) {
 	}
 	if len(opts.ExcludePaths) > 0 {
 		return nil, failuref("--exclude-path is not valid for use with .proto file references")
+	}
+	if opts.DisableSymlinks {
+		// buf reads a .proto file input from its directory; without
+		// symlinks a symlinked directory holds no files.
+		dirInput := filepath.Dir(input)
+		if dirInfo, err := os.Lstat(filepath.Dir(abs)); err == nil && dirInfo.Mode()&fs.ModeSymlink != 0 {
+			return nil, failuref(`Module "path: "%s"" had no .proto files`, modulePath(dirInput))
+		}
 	}
 	info, err := os.Lstat(abs)
 	if errors.Is(err, os.ErrNotExist) {
@@ -207,6 +218,12 @@ type walker struct {
 	// is left out (deviation 1). Files are never skipped: buf formats
 	// hidden files too.
 	skipDir func(walkPath string) bool
+	// skipTarget, when set, reports whether a symlink reached at walkPath
+	// is left out because its target lies in or is the directory dir
+	// (deviation 1 applied to where the link points).
+	skipTarget func(walkPath, dir string) bool
+	// resolvedRoot is root with symlinks resolved, set by walk.
+	resolvedRoot string
 	// seen holds resolved paths already visited.
 	seen map[string]struct{}
 }
@@ -230,6 +247,7 @@ func (w *walker) walk(visit func(walkPath string) error) error {
 			return fmt.Errorf("Lstat: %w", err)
 		}
 	}
+	w.resolvedRoot = resolved
 	return w.visit(w.root, resolved, false, info, visit)
 }
 
@@ -281,6 +299,9 @@ func (w *walker) visit(walkPath, resolved string, viaLink bool, info fs.FileInfo
 			if subInfo, err = os.Lstat(target); err != nil {
 				return fmt.Errorf("Lstat: %w", err)
 			}
+			if w.skipsTarget(subWalk, target, subInfo.IsDir()) {
+				continue
+			}
 			subResolved = target
 			subViaLink = true
 		}
@@ -289,4 +310,27 @@ func (w *walker) visit(walkPath, resolved string, viaLink bool, info fs.FileInfo
 		}
 	}
 	return nil
+}
+
+// skipsTarget reports whether the symlink reached at walkPath, resolving to
+// target, is left out. A target below the root is skipped when the walk would
+// skip it if reached directly, that is when a directory on its way from the
+// root is skipped; a directory outside the root is skipped by its own name.
+func (w *walker) skipsTarget(walkPath, target string, isDir bool) bool {
+	if w.skipTarget == nil {
+		return false
+	}
+	dir := target
+	if !isDir {
+		dir = filepath.Dir(target)
+	}
+	if !containsPath(w.resolvedRoot, dir) {
+		return isDir && w.skipTarget(walkPath, dir)
+	}
+	for ; dir != w.resolvedRoot; dir = filepath.Dir(dir) {
+		if w.skipTarget(walkPath, dir) {
+			return true
+		}
+	}
+	return false
 }
