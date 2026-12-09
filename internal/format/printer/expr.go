@@ -53,7 +53,7 @@ func (p *printer) printExpr(e *syntax.Expr, gap gapStyle) {
 	case syntax.ExprDict:
 		p.printDict(e, gap)
 	case syntax.ExprField:
-		p.printExprField(e, gap)
+		p.printExprField(e, gap, false)
 	}
 }
 
@@ -298,7 +298,7 @@ func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
 					if i > 0 {
 						fieldGap = gapSoftline
 					}
-					p.printExprField(&e.Elems[i], fieldGap)
+					p.printExprField(&e.Elems[i], fieldGap, true)
 					p.emitCommaTrivia(e.Seps[i])
 				}
 				p.emitTriviaSlot(slots, n)
@@ -344,7 +344,7 @@ func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
 			if rewrite {
 				fieldRestore = p.ctx.with(lineToBlock(true))
 			}
-			p.printExprField(field, fieldGap)
+			p.printExprField(field, fieldGap, true)
 			var commaMods []modifier
 			if rewrite {
 				commaMods = append(commaMods, lineToBlock(true), trailingBlockOnNewLine(false))
@@ -412,7 +412,11 @@ func exprLast(e *syntax.Expr) int {
 	return e.LastToken()
 }
 
-func (p *printer) printExprField(e *syntax.Expr, gap gapStyle) {
+// printExprField prints a `key: value` or `key = value` expression. inDict
+// is set for the fields of a message literal, where an `=` is spaced on both
+// sides (deviation 8); elsewhere, as in an array of a broken file, it is
+// printed like buf: `a= 1`.
+func (p *printer) printExprField(e *syntax.Expr, gap gapStyle, inDict bool) {
 	first := true
 	if e.X != nil {
 		p.printExpr(e.X, gap)
@@ -420,11 +424,11 @@ func (p *printer) printExprField(e *syntax.Expr, gap gapStyle) {
 	}
 	switch {
 	case e.Tok >= 0:
-		// A comment rendering as `*/` before the colon needs a space. An
-		// `=` is spaced on both sides like everywhere else (deviation 8:
-		// buf prints `a= 1`).
+		// A comment rendering as `*/` before the colon needs a space. In a
+		// message literal an `=` is spaced on both sides like everywhere
+		// else (deviation 8: buf prints `a= 1`).
 		colonGap := gapInline
-		if hasComment(p.tr.leading(e.Tok)) || p.f.Is(e.Tok, "=") {
+		if hasComment(p.tr.leading(e.Tok)) || (inDict && p.f.Is(e.Tok, "=")) {
 			colonGap = gapSpace
 		}
 		if e.X != nil {
