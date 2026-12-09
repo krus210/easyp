@@ -119,14 +119,10 @@ func span(src []byte, spans []oracle.Span, i int) string {
 // position is not observable. The protocompile message is kept as the
 // reason. An input that starts agreeing must be removed from the list.
 var unportedFirstErrors = map[string]string{
-	"upstream/protocompile/parser/def/2024.proto":                      "unexpected `export` modifier on message field",
 	"upstream/protocompile/parser/expr.proto":                          "unexpected range expression in option setting value",
 	"upstream/protocompile/parser/field/any-tag.proto":                 "unexpected range expression in message field tag",
 	"upstream/protocompile/parser/field/group.proto":                   "group names must start with an uppercase letter",
 	"upstream/protocompile/parser/field/group_proto3.proto":            "group syntax is not supported",
-	"upstream/protocompile/parser/field/modifiers/2023.proto":          "unexpected `required`",
-	"upstream/protocompile/parser/field/modifiers/proto3.proto":        "unexpected `required`",
-	"upstream/protocompile/parser/field/ok.proto":                      "unexpected `required`",
 	"upstream/protocompile/parser/field/options.proto":                 "compact options cannot be empty",
 	"upstream/protocompile/parser/method/bad_type.proto":               "unexpected `optional` modifier in method signature",
 	"upstream/protocompile/parser/option/cel_literals.proto":           "invalid digit in decimal integer literal",
@@ -139,9 +135,6 @@ var unportedFirstErrors = map[string]string{
 	"upstream/protocompile/parser/range/reserved_edition.proto":        "cannot use string literals in reserved range in editions mode",
 	"upstream/protocompile/parser/range/reserved_mixed.proto":          "cannot mix tags and names in reserved range",
 	"upstream/protocompile/parser/range/reserved_syntax.proto":         "cannot use identifiers in reserved range in syntax mode",
-	"upstream/protocompile/parser/type/generic.proto":                  "unexpected type in map value type",
-	"upstream/protocompile/parser/type/ok.proto":                       "unexpected `required`",
-	"upstream/protocompile/parser/type/repeated.proto":                 "multiple modifiers on message field type",
 }
 
 // TestFirstErrorMatchesOracle checks that EasyP reports its first syntax

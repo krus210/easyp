@@ -623,7 +623,6 @@ func (p *parser) legalizeTypeDefLike(d *Decl, start int) {
 }
 
 func (p *parser) legalizeFieldLike(d *Decl, start int, inOneof bool) {
-	f := p.f
 	h := d.Header
 	if h.Name.IsZero() {
 		h.Corrupt = true
@@ -656,11 +655,84 @@ func (p *parser) legalizeFieldLike(d *Decl, start int, inOneof bool) {
 			}
 		}
 	}
-	if h.Def == DefField && h.Type != nil && h.Type.Kind == TypePath {
-		if p.syntax == syntaxProto2 && !inOneof {
-			p.errorAt(h.Type.first(f), "unexpected type name, expected a label")
+	if (h.Def == DefField || h.Def == DefGroup) && h.Type != nil {
+		p.legalizeFieldType(h.Type, true, -1, inOneof)
+	}
+}
+
+// legalizeFieldType ports protocompile's legalizeFieldType. mod is the
+// modifier already seen on the way to ty, -1 for none.
+func (p *parser) legalizeFieldType(ty *Type, topLevel bool, mod int, inOneof bool) {
+	f := p.f
+	switch ty.Kind {
+	case TypePath:
+		if topLevel && p.syntax == syntaxProto2 && !inOneof {
+			p.errorAt(ty.first(f), "unexpected type name, expected a label")
 		}
-		p.legalizePath(h.Type.Path, pathOptions{allowAbsolute: true})
+		p.legalizePath(ty.Path, pathOptions{allowAbsolute: true})
+	case TypePrefixed:
+		p.legalizeFieldModifier(ty.Prefix, mod, inOneof)
+		if mod < 0 {
+			mod = ty.Prefix
+		}
+		inner := ty.Inner
+		if inner != nil && (inner.Kind == TypePath || inner.Kind == TypePrefixed) {
+			p.legalizeFieldType(inner, false, mod, inOneof)
+		} else {
+			p.errorAt(inner.first(f), "unexpected type after modifier")
+		}
+	case TypeGeneric:
+		p.legalizeMapType(ty, inOneof)
+	}
+}
+
+// legalizeFieldModifier checks the modifier at tok of a field type, mod being
+// a modifier before it or -1.
+func (p *parser) legalizeFieldModifier(tok, mod int, inOneof bool) {
+	f := p.f
+	switch {
+	case mod >= 0:
+		p.errorAt(tok, "multiple modifiers on field type")
+	case inOneof:
+		p.errorAt(tok, "unexpected modifier in oneof")
+	case f.Is(tok, "required"):
+		if p.syntax != syntaxProto2 {
+			p.errorAt(tok, "unexpected required modifier")
+		}
+	case f.Is(tok, "optional"):
+		if p.syntax.isEdition() {
+			p.errorAt(tok, "unexpected optional modifier")
+		}
+	case f.Is(tok, "repeated"):
+	default:
+		p.errorAt(tok, "unexpected modifier on field")
+	}
+}
+
+// legalizeMapType ports the generic type case of protocompile's
+// legalizeFieldType.
+func (p *parser) legalizeMapType(ty *Type, inOneof bool) {
+	f := p.f
+	switch {
+	case ty.Path.first != ty.Path.last || !f.Is(ty.Path.first, "map"):
+		p.errorAt(ty.Path.First(), "generic types other than map are not supported")
+	case inOneof:
+		p.errorAt(ty.first(f), "map fields are not allowed inside of a oneof")
+	case ty.Args == nil:
+	case len(ty.Args.Types) != 2:
+		p.errorAt(ty.Args.Open, "expected exactly two type arguments")
+	default:
+		for i := range ty.Args.Types {
+			arg := &ty.Args.Types[i]
+			switch arg.Kind {
+			case TypePath:
+				p.legalizeFieldType(arg, false, -1, inOneof)
+			case TypePrefixed:
+				p.errorAt(arg.Prefix, "unexpected modifier in map type argument")
+			default:
+				p.errorAt(arg.first(f), "unexpected type in map type argument")
+			}
+		}
 	}
 }
 
