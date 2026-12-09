@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/urfave/cli/v2"
 
@@ -70,7 +72,7 @@ func (f Format) Command() *cli.Command {
 			"Flags go before the path. No protobuf.mod, protobuf.lock or network access is needed.",
 		Action: f.Action,
 		OnUsageError: func(ctx *cli.Context, err error, _ bool) error {
-			return failureExit(ctx, err.Error(), err)
+			return failureExit(ctx, quoteFlagName(err.Error()), err)
 		},
 		Flags: []cli.Flag{
 			flagFormatDiff,
@@ -122,6 +124,18 @@ func (f Format) Action(ctx *cli.Context) error {
 	default:
 		return failureExit(ctx, err.Error(), fmt.Errorf("Run: %w", err))
 	}
+}
+
+// quoteFlagName quotes the flag in the flag package's messages for an
+// unknown or malformed flag, so that a name with a line break or another
+// control character stays on the one failure line.
+func quoteFlagName(message string) string {
+	for _, prefix := range []string{"flag provided but not defined: ", "bad flag syntax: "} {
+		if name, ok := strings.CutPrefix(message, prefix); ok {
+			return prefix + strconv.Quote(name)
+		}
+	}
+	return message
 }
 
 // failureExit prints message like buf prints a failure, as the only line on

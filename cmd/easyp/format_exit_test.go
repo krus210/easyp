@@ -335,6 +335,8 @@ func TestFormatUsageErrorsPrintOneFailureLine(t *testing.T) {
 		{name: "stdin filepath without value", args: []string{"--stdin-filepath"}},
 		{name: "invalid bool", args: []string{"--write=maybe"}},
 		{name: "flag after path", args: []string{"a", "-w"}},
+		{name: "unknown flag with a line break", args: []string{"--bo\ngus"}},
+		{name: "bad flag syntax with a line break", args: []string{"---\nx"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
