@@ -57,7 +57,7 @@ func deviation(f *syntax.File) int {
 				if top && d.Kind == syntax.DeclImport && h.Value != nil && h.Value.IsCompound() {
 					note(9)
 				}
-				if top && d.Kind == syntax.DeclOption && len(f.Errors()) == 0 && spacedName(f, h.Name) {
+				if top && d.Kind == syntax.DeclOption && spacedName(f, h.Name) {
 					note(6)
 				}
 				expr(h.Value)

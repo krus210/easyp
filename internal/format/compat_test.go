@@ -48,6 +48,10 @@ var deviations = map[string]int{
 	// formatting its output sorts the header again.
 	"header/options_noncanonical.proto":    6,
 	"header/options_comment_in_name.proto": 6,
+	// Also in a file with syntax errors elsewhere; buf sorts its own
+	// output differently again.
+	"broken/option_spaced_name_in_broken_file.proto":    6,
+	"broken/fuzz_option_empty_parens_mixed_order.proto": 6,
 	// buf drops a comment before an omitted `,` or `;` in a message literal.
 	"upstream/buf/proto2/option/v1/option_message_field.proto": 7,
 	"comments/literal_separators.proto":                        7,
@@ -223,6 +227,26 @@ func TestCorpusFormatsLikeReference(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, string(got), string(again), "formatting is not idempotent")
 		})
+	}
+}
+
+// Deviation 6 sorts a cleanly parsed option name by its printed form even
+// when other declarations of the file are broken, so formatting the output
+// again keeps the order. buf reorders its own output for these inputs.
+func TestDeviation6IsIdempotentInBrokenFiles(t *testing.T) {
+	t.Parallel()
+	for _, src := range []string{
+		"syntax = \"proto3\";\noption ( z ) = 1; option (a) = 2; message M {\n",
+		"option /* c */ (z) = 1;\noption (a). b = 2;\nmessage M { int32 a = }\n",
+		"option (z) = 1; option ( y ) = 2; option (x) = 3; message M { int32 = 1; }\n",
+	} {
+		got, err := format.Source([]byte(src))
+		require.NoError(t, err, src)
+
+		again, err := format.Source(got)
+
+		require.NoError(t, err, src)
+		assert.Equal(t, string(got), string(again), "formatting is not idempotent for %q", src)
 	}
 }
 

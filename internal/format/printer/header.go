@@ -76,10 +76,10 @@ func importPath(f *syntax.File, d *syntax.Decl) []byte {
 // followed by the canonical option name.
 //
 // A well-formed name written without whitespace, comments or unclosed
-// parentheses around a name is its own canonical form. In a file without
-// syntax errors, a well-formed name with whitespace or comments sorts as
-// printed without its comments: ( foo . bar ).baz as "(foo.bar).baz"
-// (deviation 6). Otherwise protocompile's Path.Canonicalized keeps the
+// parentheses around a name is its own canonical form. A well-formed name
+// with whitespace or comments sorts as printed without its comments:
+// ( foo . bar ).baz as "(foo.bar).baz" (deviation 6), also when other
+// declarations of the file are broken. Otherwise protocompile's Path.Canonicalized keeps the
 // identifiers and their separators and drops parenthesized components and
 // separators without a name, so buf sorts ( foo . bar ).baz as ".baz".
 func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
@@ -97,10 +97,10 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 	tight := wellFormed(d.Header.Name)
 	// spaced reports whitespace or comments inside the name. buf then
 	// sorts by the canonicalized path below but prints the name without
-	// the whitespace, so its output sorts differently again. In a file
-	// without syntax errors EasyP sorts such a name by its printed tokens
-	// without comments instead (deviation 6); a broken file is sorted like
-	// buf does.
+	// the whitespace, so its output sorts differently again. EasyP sorts
+	// such a name by its printed tokens without comments instead
+	// (deviation 6). Whether it does depends only on this name, so the
+	// order is stable even when the rest of the file is broken.
 	spaced := false
 	for i := start; tight && i < end; i++ {
 		if unrecognized(f, i) {
@@ -130,7 +130,7 @@ func optionSortName(f *syntax.File, d *syntax.Decl) []byte {
 		}
 	}
 	switch {
-	case tight && spaced && len(f.Errors()) == 0:
+	case tight && spaced:
 		for i := start; i < end; i++ {
 			if !f.IsComment(i) {
 				name = append(name, f.Text(i)...)
