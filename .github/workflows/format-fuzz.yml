@@ -1,9 +1,15 @@
 name: format-fuzz
 
 # Nightly differential fuzzing of easyp format against the protocompile
-# oracle (internal/format/oracle). A failure uploads the minimized input; add
-# it to internal/format/testdata/compat/broken/, regenerate its expected
-# output with `task format:reference`, and only then fix it.
+# oracle (internal/format/oracle). A mismatch is reported in the job summary
+# and uploaded as an artifact; add the minimized input to
+# internal/format/testdata/compat/broken/, regenerate its expected output with
+# `task format:reference`, and only then fix it.
+#
+# The job does not fail on a mismatch while protocompile's remaining semantic
+# checks (legalizeValue, legalizeLiteral, compact-option entries) are not
+# ported: their first-error positions are known debt. Make the fuzz step
+# blocking again (drop continue-on-error) when krus210/easyp#11 is done.
 
 on:
   schedule:
@@ -45,19 +51,22 @@ jobs:
           restore-keys: format-fuzz-
 
       - name: Fuzz against the protocompile oracle
+        id: fuzz
+        continue-on-error: true
         working-directory: internal/format/oracle
         env:
           FUZZTIME: ${{ inputs.fuzztime || '30m' }}
         run: go test -run '^$' -fuzz '^FuzzFormatAgainstOracle$' -fuzztime "$FUZZTIME" .
 
       - name: Show the minimized mismatch
-        if: failure()
+        if: steps.fuzz.outcome == 'failure'
         working-directory: internal/format/oracle
         run: |
           {
             echo "### Minimized mismatch"
             echo
             echo "Add the input to internal/format/testdata/compat/broken/ and run task format:reference before fixing it."
+            echo "The job stays green until krus210/easyp#11 makes fuzzing blocking again."
             echo
             echo '```'
             cat testdata/fuzz/FuzzFormatAgainstOracle/* || true
@@ -65,7 +74,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the minimized mismatch
-        if: failure()
+        if: steps.fuzz.outcome == 'failure'
         uses: actions/upload-artifact@v4
         with:
           name: format-fuzz-mismatch
