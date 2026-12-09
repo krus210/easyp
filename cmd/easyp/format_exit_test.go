@@ -243,3 +243,50 @@ func TestFormatInProcessExitCodes(t *testing.T) {
 		})
 	}
 }
+
+// Usage errors print nothing to stdout and one "Failure: <message>" line to
+// stderr, with exit code 2.
+func TestFormatUsageErrorsPrintOneFailureLine(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "two paths", args: []string{"a", "sub"}},
+		{name: "unknown long flag", args: []string{"--bogus"}},
+		{name: "unknown short flag", args: []string{"-x"}},
+		{name: "output without value", args: []string{"-o"}},
+		{name: "path without value", args: []string{"--path"}},
+		{name: "exclude path without value", args: []string{"--exclude-path"}},
+		{name: "stdin filepath without value", args: []string{"--stdin-filepath"}},
+		{name: "invalid bool", args: []string{"--write=maybe"}},
+		{name: "flag after path", args: []string{"a", "-w"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := layoutFormatCase(t, formatModeCase{files: modeFiles})
+
+			code, stdout, stderr := runFormat(t, dir, tc.args...)
+
+			assert.Equal(t, api.ExitCodeError, code, stderr)
+			assert.Empty(t, stdout)
+			assert.True(t, strings.HasPrefix(stderr, "Failure: "), stderr)
+			assert.Equal(t, 1, strings.Count(stderr, "\n"), "one failure line: %s", stderr)
+		})
+	}
+}
+
+func TestFormatUnreadableFilePrintsOneFailureLine(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a file permission the user cannot bypass")
+	}
+	dir := t.TempDir()
+	writeCLITestFile(t, dir, "a.proto", unformattedProto)
+	require.NoError(t, os.Chmod(filepath.Join(dir, "a.proto"), 0))
+
+	code, stdout, stderr := runFormat(t, dir)
+
+	assert.Equal(t, api.ExitCodeError, code, stderr)
+	assert.Empty(t, stdout)
+	assert.True(t, strings.HasPrefix(stderr, "Failure: "), stderr)
+	assert.Equal(t, 1, strings.Count(stderr, "\n"), "one failure line: %s", stderr)
+}

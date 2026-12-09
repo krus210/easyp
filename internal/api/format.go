@@ -69,6 +69,9 @@ func (f Format) Command() *cli.Command {
 			"repositories unless --path names them; an explicit file or directory is formatted without skipping. " +
 			"Flags go before the path. No protobuf.mod, protobuf.lock or network access is needed.",
 		Action: f.Action,
+		OnUsageError: func(ctx *cli.Context, err error, _ bool) error {
+			return failureExit(ctx, err.Error(), err)
+		},
 		Flags: []cli.Flag{
 			flagFormatDiff,
 			flagFormatWrite,
@@ -85,7 +88,8 @@ func (f Format) Command() *cli.Command {
 // Action implements Handler.
 func (f Format) Action(ctx *cli.Context) error {
 	if ctx.NArg() > 1 {
-		return &ExitError{Code: ExitCodeError, Err: fmt.Errorf("format accepts at most one path, got %d", ctx.NArg())}
+		err := fmt.Errorf("format accepts at most one path, got %d; flags go before the path", ctx.NArg())
+		return failureExit(ctx, err.Error(), err)
 	}
 	root, err := os.Getwd()
 	if err != nil {
@@ -114,11 +118,18 @@ func (f Format) Action(ctx *cli.Context) error {
 	case errors.Is(err, context.Canceled):
 		return loggedExit(ExitCodeInterrupted, err)
 	case errors.As(err, &failure):
-		if _, writeErr := fmt.Fprintf(ctx.App.ErrWriter, "Failure: %s\n", failure.Message); writeErr != nil {
-			return fmt.Errorf("Fprintf: %w", writeErr)
-		}
-		return loggedExit(ExitCodeError, err)
+		return failureExit(ctx, failure.Message, err)
 	default:
-		return fmt.Errorf("Run: %w", err)
+		return failureExit(ctx, err.Error(), fmt.Errorf("Run: %w", err))
 	}
+}
+
+// failureExit prints message like buf prints a failure, as the only line on
+// stderr, and exits with ExitCodeError. Usage errors are printed the same
+// way, without help text.
+func failureExit(ctx *cli.Context, message string, err error) error {
+	if _, writeErr := fmt.Fprintf(ctx.App.ErrWriter, "Failure: %s\n", message); writeErr != nil {
+		return fmt.Errorf("Fprintf: %w", writeErr)
+	}
+	return loggedExit(ExitCodeError, err)
 }

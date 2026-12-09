@@ -243,7 +243,7 @@ Deviations 6–9 are buf defects: EasyP does not reproduce them, so on those inp
 
 Known differences that are not part of the output contract:
 
-- Usage errors (bad flag combinations, `--path` outside the input, unreadable paths) print one `Failure: <message>` line in EasyP's wording with exit 2; buf's usage text and exact messages are not reproduced.
+- Usage errors (unknown or malformed flags, more than one path, bad flag combinations, `--path` outside the input, unreadable paths) print one `Failure: <message>` line in EasyP's wording and nothing on stdout, with exit 2; buf's usage text and exact messages are not reproduced.
 - Flags must come before the path argument (`easyp format -w dir`), like every EasyP command.
 - An explicitly given symlinked `.proto` file is always formatted; buf may skip it when another symlink already reached the same target.
 
