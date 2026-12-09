@@ -86,6 +86,20 @@ func TestFetchGoogleapis(t *testing.T) {
 		require.FileExists(t, filepath.Join(dir, "a.proto"))
 	})
 
+	t.Run("fills an empty directory inside another checkout of the commit", func(t *testing.T) {
+		t.Parallel()
+		outer := filepath.Join(t.TempDir(), "outer")
+		out, err := exec.CommandContext(t.Context(), "git", "clone", "-q", repo, outer).CombinedOutput()
+		require.NoError(t, err, string(out))
+		dir := filepath.Join(outer, "cache", "googleapis")
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+
+		stderr, err := runFetchGoogleapis(t, repo, commit, dir)
+
+		require.NoError(t, err, stderr)
+		require.FileExists(t, filepath.Join(dir, "a.proto"))
+	})
+
 	t.Run("refuses a directory with other content", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
