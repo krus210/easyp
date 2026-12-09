@@ -208,6 +208,25 @@ func TestCompareWithOracleReportsCorruptionInsideDeviation(t *testing.T) {
 	}
 }
 
+// Deviation fragments are recognized in the outputs by their tokens, also
+// when buf's output of a broken file does not parse back into the same
+// declarations (found by FuzzFormatAgainstOracle).
+func TestCompareWithOracleFindsDeviationsInBrokenOutput(t *testing.T) {
+	t.Parallel()
+	for _, src := range []string{
+		`import""A""import`,
+		`syntax{0=!0=`,
+		`option( 0) ;option(0`,
+		`option()={0/**/,`,
+		`option(0)= <<>=`,
+	} {
+		skip, err := compareWithOracle([]byte(src), format.Source)
+
+		require.NoError(t, err, src)
+		require.Empty(t, skip, src)
+	}
+}
+
 func spans(f *syntax.File) []oracle.Span {
 	var out []oracle.Span
 	for i := range f.Len() {

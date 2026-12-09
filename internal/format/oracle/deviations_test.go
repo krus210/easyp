@@ -39,6 +39,12 @@ type deviations struct {
 	// in the name (deviation 6), without whitespace; buf orders these
 	// options by their source text.
 	options map[string]bool
+	// paths are the compound import paths (deviation 9) with the comments
+	// before and in them, as their tokens; see pathTokens.
+	paths [][]string
+	// equals are the `=` tokens of message literal fields (deviation 8),
+	// as the tokens around them; see equalsContext.
+	equals []string
 }
 
 // first returns the lowest deviation number found, 0 for none.
@@ -64,6 +70,10 @@ func findDeviations(f *syntax.File) deviations {
 			d.options[nameKey(f, first, last)] = true
 		case 7:
 			d.comments = append(d.comments, f.Text(first))
+		case 8:
+			d.equals = append(d.equals, equalsContext(f, first))
+		case 9:
+			d.paths = append(d.paths, pathTokens(f, pathStart(f, first), last))
 		}
 	})
 	walkDicts(f, func(e *syntax.Expr) {
@@ -200,25 +210,38 @@ func (d deviations) mask(out []byte) []byte {
 		return out
 	}
 	var edits []edit
-	walkDeviations(f, func(n, tok, last int) {
-		switch {
-		case n == 8 && d.found[8]:
-			_, end := f.Span(tok - 1)
-			start, _ := f.Span(tok)
-			edits = append(edits, edit{start: end, end: start})
-		case n == 9 && d.found[9]:
-			// The whole path with the comments in it: buf breaks
-			// the line before every string and EasyP rewrites `//`
-			// comments.
-			before := tok - 1
-			for before > 0 && f.IsSkippable(before) {
-				before--
+	if d.found[8] {
+		// The `=` tokens are found in the message literals of the parsed
+		// output, and those not found there by the field name before them,
+		// because buf's output of a broken file may not parse back into the
+		// same message literals.
+		equals := counts(d.equals)
+		done := map[int]bool{}
+		cutBefore := func(i int) {
+			key := equalsContext(f, i)
+			if done[i] || equals[key] == 0 {
+				return
 			}
-			_, start := f.Span(before)
-			_, end := f.Span(last)
-			edits = append(edits, edit{start: start, end: end, text: pathTokens(f, before+1, last)})
+			equals[key]--
+			done[i] = true
+			_, end := f.Span(i - 1)
+			start, _ := f.Span(i)
+			edits = append(edits, edit{start: end, end: start})
 		}
-	})
+		walkDeviations(f, func(n, tok, _ int) {
+			if n == 8 {
+				cutBefore(tok)
+			}
+		})
+		for i := 1; i < f.Len(); i++ {
+			if f.Is(i, "=") {
+				cutBefore(i)
+			}
+		}
+	}
+	if d.found[9] {
+		edits = append(edits, d.importPaths(f)...)
+	}
 	if d.found[7] {
 		edits = append(edits, d.droppedComments(f)...)
 	}
@@ -229,24 +252,81 @@ func (d deviations) mask(out []byte) []byte {
 	return masked
 }
 
-// pathTokens spells the tokens first to last of a compound import path, each
-// after a space: strings as they are, comments as their trimmed text and
-// unrecognized bytes not at all.
-func pathTokens(f *syntax.File, first, last int) []byte {
-	var text []byte
+// pathTokens spells the tokens first to last of a compound import path with
+// pathToken, leaving out unrecognized bytes, which are not printed.
+func pathTokens(f *syntax.File, first, last int) []string {
+	var toks []string
 	for i := first; i <= last; i++ {
-		tok := f.Text(i)
-		switch {
-		case f.Kind(i) == lexer.KindError:
-			continue
-		case f.Kind(i) == lexer.KindLineComment:
-			tok = bytes.TrimSpace(tok[2:])
-		case f.Kind(i) == lexer.KindBlockComment:
-			tok = bytes.TrimSpace(tok[2 : len(tok)-2])
+		if f.Kind(i) != lexer.KindError {
+			toks = append(toks, pathToken(f, i))
 		}
-		text = append(append(text, ' '), tok...)
 	}
-	return text
+	return toks
+}
+
+// pathToken spells token i of a compound import path: a string as it is, a
+// comment as its trimmed text.
+func pathToken(f *syntax.File, i int) string {
+	tok := f.Text(i)
+	switch f.Kind(i) {
+	case lexer.KindLineComment:
+		tok = bytes.TrimSpace(tok[2:])
+	case lexer.KindBlockComment:
+		tok = bytes.TrimSpace(tok[2 : len(tok)-2])
+	}
+	return string(tok)
+}
+
+// pathStart returns the first token of the compound import path starting
+// with the string tok, the comments before it included.
+func pathStart(f *syntax.File, tok int) int {
+	before := tok - 1
+	for before > 0 && f.IsSkippable(before) {
+		before--
+	}
+	return before + 1
+}
+
+// importPaths returns the edits that respell each compound import path of d
+// found in the formatted output f as its tokens, each after a single space:
+// buf breaks the line before every string, EasyP keeps the path on one line
+// and rewrites `//` comments. A path is found by its tokens rather than by
+// parsing, because buf's output of a broken file may not parse back into the
+// same declarations; a path whose tokens EasyP changed is not found.
+func (d deviations) importPaths(f *syntax.File) []edit {
+	var toks []int
+	for i := range f.Len() {
+		if f.Kind(i) != lexer.KindError {
+			toks = append(toks, i)
+		}
+	}
+	used := make([]bool, len(toks))
+	var edits []edit
+	for _, path := range d.paths {
+		for s := 0; s+len(path) <= len(toks); s++ {
+			matches := true
+			for j, want := range path {
+				if used[s+j] || pathToken(f, toks[s+j]) != want {
+					matches = false
+					break
+				}
+			}
+			if !matches {
+				continue
+			}
+			start := 0
+			if first := toks[s]; first > 0 {
+				_, start = f.Span(first - 1)
+			}
+			_, end := f.Span(toks[s+len(path)-1])
+			edits = append(edits, edit{start: start, end: end, text: []byte(" " + strings.Join(path, " "))})
+			for j := range path {
+				used[s+j] = true
+			}
+			break
+		}
+	}
+	return edits
 }
 
 // droppedComments returns the edits that remove from the message literals
@@ -256,36 +336,69 @@ func (d deviations) droppedComments(f *syntax.File) []edit {
 	var edits []edit
 	dropped := counts(d.comments)
 	followers := counts(d.followers)
-	walkDicts(f, func(e *syntax.Expr) {
-		if e.Close < 0 {
+	done := map[int]bool{}
+	cut := func(i int) {
+		if done[i] || !f.IsComment(i) {
 			return
 		}
-		for i := e.Tok + 1; i < e.Close; i++ {
-			if !f.IsComment(i) {
-				continue
-			}
-			_, start := f.Span(i - 1)
-			begin, end := f.Span(i)
-			text := string(f.Text(i))
-			switch {
-			case dropped[text] > 0:
-				dropped[text]--
-				edits = append(edits, edit{start: start, end: end})
-			case followers[text] > 0:
-				followers[text]--
-				edits = append(edits, edit{start: start, end: begin})
-			}
+		_, start := f.Span(i - 1)
+		begin, end := f.Span(i)
+		text := string(f.Text(i))
+		switch {
+		case dropped[text] > 0:
+			dropped[text]--
+			edits = append(edits, edit{start: start, end: end})
+		case followers[text] > 0:
+			followers[text]--
+			edits = append(edits, edit{start: start, end: begin})
+		default:
+			return
+		}
+		done[i] = true
+	}
+	walkDicts(f, func(e *syntax.Expr) {
+		// An unclosed literal of a broken file runs to the end.
+		end := e.Close
+		if end < 0 {
+			end = f.Len()
+		}
+		for i := e.Tok + 1; i < end; i++ {
+			cut(i)
 		}
 	})
+	// buf's output of a broken file may not parse back into the same
+	// message literals: the comments left are matched anywhere.
+	for i := 1; i < f.Len(); i++ {
+		cut(i)
+	}
 	return edits
 }
 
-func counts(texts [][]byte) map[string]int {
+func counts[T []byte | string](texts []T) map[string]int {
 	n := map[string]int{}
 	for _, text := range texts {
 		n[string(text)]++
 	}
 	return n
+}
+
+// equalsContext identifies the `=` token i by the field name before it,
+// comments and unrecognized bytes skipped. What follows is not used: on a
+// broken file it may be unrecognized bytes, which are not printed.
+func equalsContext(f *syntax.File, i int) string {
+	prev := i - 1
+	for prev >= 0 && f.IsSkippable(prev) {
+		prev--
+	}
+	if prev < 0 {
+		return ""
+	}
+	// A message literal before `=` in a broken file is printed with
+	// braces whatever brackets it was written with.
+	if f.Is(prev, ">") {
+		return "}"
+	}
+	return string(f.Text(prev))
 }
 
 // replace applies the non-overlapping edits to out.
@@ -339,10 +452,15 @@ func (d deviations) moveOptions(out []byte) []byte {
 }
 
 // lineOptionName returns the name of the formatted option on line without
-// whitespace: what follows `option ` up to ` = `.
+// whitespace: what follows `option ` up to ` = `, or up to the final `;` of
+// an option without a value in a broken file.
 func lineOptionName(line []byte) string {
-	name, _, _ := bytes.Cut(bytes.TrimPrefix(line, []byte("option ")), []byte(" = "))
-	return string(withoutSpace(name))
+	name, _, found := bytes.Cut(bytes.TrimPrefix(line, []byte("option ")), []byte(" = "))
+	name = withoutSpace(name)
+	if !found {
+		name = bytes.TrimSuffix(name, []byte(";"))
+	}
+	return string(name)
 }
 
 // withoutSpace returns text without ASCII whitespace.
