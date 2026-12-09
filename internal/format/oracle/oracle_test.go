@@ -37,7 +37,8 @@ func corpus(t *testing.T) []corpusCase {
 			return err
 		}
 		tc := corpusCase{name: filepath.ToSlash(name), input: path}
-		if tc.src, err = os.ReadFile(path); err != nil {
+		tc.src, err = os.ReadFile(path)
+		if err != nil {
 			return err
 		}
 		base := strings.TrimSuffix(path, ".proto")

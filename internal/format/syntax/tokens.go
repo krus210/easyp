@@ -446,7 +446,8 @@ func numberErrorOffset(text []byte) uint32 {
 
 	expIdx := -1
 	if strings.ContainsAny(digits, ".EePp") {
-		if expIdx = strings.IndexAny(digits, "pP"); expIdx == -1 {
+		expIdx = strings.IndexAny(digits, "pP")
+		if expIdx == -1 {
 			expIdx = strings.IndexAny(digits, "eE")
 		}
 	}

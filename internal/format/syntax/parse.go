@@ -594,8 +594,11 @@ type defParser struct {
 	outputTy *Type
 }
 
+// The parts a definition may continue with, in the order they must appear;
+// zero is none.
 const (
-	followInputs = iota
+	_ = iota
+	followInputs
 	followOutputs
 	followValue
 	followOptions
@@ -702,17 +705,17 @@ func (d *defParser) follow(k int) int {
 func (d *defParser) parse() Decl {
 	p, c, f := d.p, d.c, d.p.f
 	skipSemi := false
-	last := -1
+	last := 0
 	for !c.done() {
 		mark := c.pos
-		idx := -1
+		idx := 0
 		for k := followInputs; k <= followBody; k++ {
 			if d.canStart(k) {
 				idx = k
 				break
 			}
 		}
-		if idx < 0 {
+		if idx == 0 {
 			break
 		}
 		next := d.follow(idx)

@@ -394,7 +394,8 @@ func (p *parser) legalizePath(path Path, opts pathOptions) bool {
 		}
 		if pc.Ext != nil && !pc.Ext.IsZero() {
 			if opts.allowExts {
-				if ok = p.legalizePath(*pc.Ext, pathOptions{allowAbsolute: true}); !ok {
+				ok = p.legalizePath(*pc.Ext, pathOptions{allowAbsolute: true})
+				if !ok {
 					continue
 				}
 			} else {

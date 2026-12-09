@@ -131,7 +131,8 @@ func selectProtoFile(opts Options, input, abs string) ([]selected, error) {
 		if opts.DisableSymlinks {
 			return nil, nil
 		}
-		if info, err = os.Stat(abs); err != nil {
+		info, err = os.Stat(abs)
+		if err != nil {
 			return nil, fmt.Errorf("Stat: %w", err)
 		}
 	}
@@ -240,10 +241,12 @@ func (w *walker) walk(visit func(walkPath string) error) error {
 	if w.symlinks {
 		// Resolve the root once so that resolved paths below it compare
 		// equal to filepath.EvalSymlinks results.
-		if resolved, err = filepath.EvalSymlinks(w.root); err != nil {
+		resolved, err = filepath.EvalSymlinks(w.root)
+		if err != nil {
 			return fmt.Errorf("EvalSymlinks: %w", err)
 		}
-		if info, err = os.Lstat(resolved); err != nil {
+		info, err = os.Lstat(resolved)
+		if err != nil {
 			return fmt.Errorf("Lstat: %w", err)
 		}
 	}
@@ -272,11 +275,12 @@ func (w *walker) visit(walkPath, resolved string, viaLink bool, info fs.FileInfo
 		return fmt.Errorf("Open: %w", err)
 	}
 	names, err := dir.Readdirnames(-1)
-	if closeErr := dir.Close(); err == nil && closeErr != nil {
-		err = closeErr
-	}
+	closeErr := dir.Close()
 	if err != nil {
 		return fmt.Errorf("Readdirnames: %w", err)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("Close: %w", closeErr)
 	}
 	slices.Sort(names)
 	for _, name := range names {
@@ -296,7 +300,8 @@ func (w *walker) visit(walkPath, resolved string, viaLink bool, info fs.FileInfo
 			if err != nil {
 				return fmt.Errorf("EvalSymlinks: %w", err)
 			}
-			if subInfo, err = os.Lstat(target); err != nil {
+			subInfo, err = os.Lstat(target)
+			if err != nil {
 				return fmt.Errorf("Lstat: %w", err)
 			}
 			if w.skipsTarget(subWalk, target, subInfo.IsDir()) {
