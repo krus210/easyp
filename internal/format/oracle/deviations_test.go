@@ -1,15 +1,18 @@
 package oracle_test
 
 import (
+	"cmp"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/easyp-tech/easyp/internal/format"
 	"github.com/easyp-tech/easyp/internal/format/syntax"
 )
 
@@ -22,10 +25,32 @@ const deviationsDir = "../testdata/deviations"
 // EasyP's output differs from the oracle's on purpose.
 func deviation(f *syntax.File) int {
 	found := 0
-	note := func(n int) {
-		if found == 0 || n < found {
-			found = n
+	for _, fix := range deviationFixes(f) {
+		if found == 0 || fix.deviation < found {
+			found = fix.deviation
 		}
+	}
+	return found
+}
+
+// fix replaces src[start:end] with text.
+type fix struct {
+	deviation  int
+	start, end int
+	text       string
+}
+
+// deviationFixes returns, for every fragment of f that hits one of
+// deviations 6-9, a rewrite into a form on which buf has no defect: the
+// option name without spaces or comments, the literal without the comment
+// before its separator, `:` instead of `=` in a message literal field, the
+// first string of a compound import path. The fixes do not overlap.
+func deviationFixes(f *syntax.File) []fix {
+	var fixes []fix
+	tokens := func(n, first, last int, text string) {
+		start, _ := f.Span(first)
+		_, end := f.Span(last)
+		fixes = append(fixes, fix{deviation: n, start: start, end: end, text: text})
 	}
 	var expr func(e *syntax.Expr)
 	expr = func(e *syntax.Expr) {
@@ -36,10 +61,14 @@ func deviation(f *syntax.File) int {
 			for i := range e.Elems {
 				field := &e.Elems[i]
 				if field.Kind == syntax.ExprField && field.Tok >= 0 && f.Is(field.Tok, "=") {
-					note(8)
+					tokens(8, field.Tok, field.Tok, ":")
 				}
 				if sep := e.Seps[i]; sep > 0 && f.IsComment(sep-1) {
-					note(7)
+					first := sep - 1
+					for first > 0 && f.IsComment(first-1) {
+						first--
+					}
+					tokens(7, first, sep-1, "")
 				}
 			}
 		}
@@ -54,11 +83,19 @@ func deviation(f *syntax.File) int {
 		for i := range ds {
 			d := &ds[i]
 			if h := d.Header; h != nil {
-				if top && d.Kind == syntax.DeclImport && h.Value != nil && h.Value.IsCompound() {
-					note(9)
+				if v := h.Value; top && d.Kind == syntax.DeclImport && v != nil && v.IsCompound() {
+					_, end := f.Span(v.Tok)
+					_, last := f.Span(v.Last)
+					fixes = append(fixes, fix{deviation: 9, start: end, end: last})
 				}
 				if top && d.Kind == syntax.DeclOption && spacedName(f, h.Name) {
-					note(6)
+					var name []byte
+					for j := h.Name.First(); j <= h.Name.Last(); j++ {
+						if !f.IsSkippable(j) {
+							name = append(name, f.Text(j)...)
+						}
+					}
+					tokens(6, h.Name.First(), h.Name.Last(), string(name))
 				}
 				expr(h.Value)
 				for j := range h.Ranges {
@@ -76,7 +113,21 @@ func deviation(f *syntax.File) int {
 		}
 	}
 	decls(f.Decls, true)
-	return found
+	return fixes
+}
+
+// applyFixes returns src with fixes applied.
+func applyFixes(src []byte, fixes []fix) []byte {
+	fixes = slices.Clone(fixes)
+	slices.SortFunc(fixes, func(a, b fix) int { return cmp.Compare(a.start, b.start) })
+	var out []byte
+	at := 0
+	for _, fx := range fixes {
+		out = append(out, src[at:fx.start]...)
+		out = append(out, fx.text...)
+		at = fx.end
+	}
+	return append(out, src[at:]...)
 }
 
 // spacedName reports whitespace or a comment between the tokens of an
@@ -118,6 +169,11 @@ func TestDeviationDetectsCorpusDeviations(t *testing.T) {
 		}
 		found++
 		assert.NotZero(t, deviation(parsed), "%s: no deviation detected", filepath.ToSlash(rel))
+		// Rewriting the deviation fragments leaves an input EasyP
+		// formats exactly like the oracle.
+		skip, err := compareFixed(src, deviationFixes(parsed), format.Source)
+		assert.NoError(t, err, filepath.ToSlash(rel))
+		assert.NotContains(t, skip, "deviation", filepath.ToSlash(rel))
 		return nil
 	})
 	require.NoError(t, err)
