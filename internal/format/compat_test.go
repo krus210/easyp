@@ -53,8 +53,9 @@ var deviations = map[string]int{
 	"broken/option_spaced_name_in_broken_file.proto":    6,
 	"broken/fuzz_option_empty_parens_mixed_order.proto": 6,
 	// buf drops a comment before an omitted `,` or `;` in a message literal.
-	"upstream/buf/proto2/option/v1/option_message_field.proto": 7,
-	"comments/literal_separators.proto":                        7,
+	"upstream/buf/proto2/option/v1/option_message_field.proto":      7,
+	"comments/literal_separators.proto":                             7,
+	"broken/fuzz_comment_before_separator_after_unrecognized.proto": 7,
 	// buf prints a message literal field written with `=` as `a= 1`.
 	"grammar/literals.proto":                           8,
 	"upstream/protocompile/parser/field/options.proto": 8,

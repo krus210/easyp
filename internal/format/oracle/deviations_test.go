@@ -69,13 +69,13 @@ func walkDeviations(f *syntax.File, visit func(n, tok int)) {
 			if field.Kind == syntax.ExprField && field.Tok >= 0 && f.Is(field.Tok, "=") {
 				visit(8, field.Tok)
 			}
-			if sep := e.Seps[i]; sep > 0 && f.IsComment(sep-1) {
-				first := sep - 1
-				for first > 0 && f.IsComment(first-1) {
-					first--
-				}
-				for c := first; c < sep; c++ {
-					visit(7, c)
+			// Comments before an explicit separator, also with
+			// unrecognized bytes between them, which are not printed.
+			if sep := e.Seps[i]; sep > 0 {
+				for c := sep - 1; c > 0 && f.IsSkippable(c); c-- {
+					if f.IsComment(c) {
+						visit(7, c)
+					}
 				}
 			}
 		}
