@@ -161,12 +161,12 @@ Current and baseline sources use their own module manifests and locks. Descendan
 
 Formats <code>.proto</code> files byte for byte like <code>buf format</code> of the reference version, except for the deviations below. The reference is buf v1.75.0 with protocompile commit <code>56248e8</code>, pinned with per-platform checksums in [internal/format/reference/reference.json](../internal/format/reference/reference.json); changing it is a dedicated change that regenerates the compatibility corpus (<code>task format:reference</code>). No configuration, <code>protobuf.mod</code>, <code>protobuf.lock</code> or network access is used; imports are not resolved. Flags come from [internal/api/format.go](../internal/api/format.go); the formatter is [internal/format](../internal/format).
 
-The path is a directory or a <code>.proto</code> file; without one, the working directory is formatted. Results go to stdout, concatenated in path order. Every selected file is formatted before anything is written, so a failure leaves all files untouched and prints nothing to stdout.
+The path is a directory or a <code>.proto</code> file; without one, the working directory is formatted. Results go to stdout, concatenated in path order. Every selected file is formatted before anything is written, so a formatting error (a syntax error or a source loss) leaves all files untouched and prints nothing to stdout. Writes are not transactional: a write error or an interrupt keeps the files written before it.
 
 | Flag | Type | Default | Meaning |
 |---|---|---|---|
 | <code>--diff</code>, <code>-d</code> | bool | <code>false</code> | Print a unified diff of the changed files instead of the formatted files; with <code>--write</code> or <code>--output</code> the files are written as well. Runs the system <code>diff -u</code>, like buf. |
-| <code>--write</code>, <code>-w</code> | bool | <code>false</code> | Rewrite changed files in place (mode 0644); already formatted files are not touched. Cannot be combined with <code>--output</code> other than <code>-</code>. |
+| <code>--write</code>, <code>-w</code> | bool | <code>false</code> | Rewrite changed files in place, keeping their mode; already formatted files are not touched. Cannot be combined with <code>--output</code> other than <code>-</code>. |
 | <code>--output</code>, <code>-o</code> | string | <code>-</code> | <code>-</code> is stdout; a path ending in <code>.proto</code> receives all files concatenated; any other path is a directory that receives the files at their paths relative to the input. |
 | <code>--exit-code</code> | bool | <code>false</code> | Exit with 1 if any file was not already formatted; output is still produced. |
 | <code>--path</code> | string list | none | Limit a directory input to these files or directories, relative to the working directory; repeatable or comma-separated. |
@@ -196,7 +196,7 @@ Deviations from buf, all intentional:
 
 Deviations 6–9 are buf defects: EasyP does not reproduce them, so on those inputs its output differs from buf's. The corpus keeps buf's output for each such case next to EasyP's hand-reviewed expected output in [internal/format/testdata/deviations](../internal/format/testdata/deviations); a test fails when buf stops showing the defect, so the deviation can be dropped.
 
-Formatting is idempotent for files without syntax errors: formatting the output again changes nothing. A file with syntax errors that still formats is printed exactly like buf, even where buf itself is not idempotent (for <code>A A=/**/&lt;</code> buf adds another <code>/**/</code> on every run). The exception is deviation 6, whose option order is idempotent in every file.
+Formatting is idempotent for files without syntax errors: formatting the output again changes nothing. A file with syntax errors that still formats is printed exactly like buf except for deviations 6–9, even where buf itself is not idempotent (for <code>A A=/**/&lt;</code> buf adds another <code>/**/</code> on every run). The option order of deviation 6 is idempotent in every file.
 
 Known differences that are not part of the output contract:
 
