@@ -251,13 +251,16 @@ func runStdin(ctx context.Context, opts Options) error {
 	if path.Ext(filepath.ToSlash(opts.StdinFilepath)) != ".proto" {
 		return failuref("--stdin-filepath must be a path to a .proto file")
 	}
-	src, err := io.ReadAll(opts.Stdin)
+	src, err := readAll(ctx, opts.Stdin)
 	if err != nil {
-		return fmt.Errorf("ReadAll: %w", err)
+		return fmt.Errorf("readAll: %w", err)
 	}
 	formatted, err := Source(src)
 	if err != nil {
 		return sourceFailure(opts.StdinFilepath, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	f := file{selected: selected{display: opts.StdinFilepath}, src: src, formatted: formatted}
 	if opts.Diff {
@@ -271,6 +274,30 @@ func runStdin(ctx context.Context, opts Options) error {
 		return ErrUnformatted
 	}
 	return nil
+}
+
+// readAll reads r to the end unless ctx is done first. An interrupted read
+// is abandoned: its goroutine stays blocked until r returns, which for stdin
+// is until the process exits.
+func readAll(ctx context.Context, r io.Reader) ([]byte, error) {
+	type result struct {
+		data []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		data, err := io.ReadAll(r)
+		done <- result{data: data, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-done:
+		if res.err != nil {
+			return nil, fmt.Errorf("ReadAll: %w", res.err)
+		}
+		return res.data, nil
+	}
 }
 
 // writeDiff prints the diff of one file, nothing when it is unchanged.

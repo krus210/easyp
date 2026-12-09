@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -132,6 +134,61 @@ func TestFormatInterruptedExits130(t *testing.T) {
 			assert.Equal(t, unformattedProto, string(content))
 		})
 	}
+}
+
+// cancelAtEOF is a stdin that cancels the command context when it is read
+// to the end, as if SIGINT arrived just as the pipe closed.
+type cancelAtEOF struct {
+	r      io.Reader
+	cancel context.CancelFunc
+}
+
+func (c cancelAtEOF) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		c.cancel()
+	}
+	return n, err
+}
+
+// SIGINT interrupts --stdin-filepath while it waits on stdin, and output is
+// not written once the command is interrupted.
+func TestFormatStdinInterruptedExits130(t *testing.T) {
+	args := []string{"easyp", "format", "--stdin-filepath", "f.proto"}
+
+	t.Run("while waiting on stdin", func(t *testing.T) {
+		stdin, stdinWriter := io.Pipe()
+		t.Cleanup(func() {
+			_ = stdinWriter.Close()
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		time.AfterFunc(50*time.Millisecond, cancel)
+		var stdout, stderr bytes.Buffer
+		done := make(chan int, 1)
+
+		go func() {
+			done <- runCLIWithIO(ctx, args, stdin, &stdout, &stderr)
+		}()
+
+		select {
+		case code := <-done:
+			assert.Equal(t, api.ExitCodeInterrupted, code, stderr.String())
+			assert.Empty(t, stdout.String())
+		case <-time.After(5 * time.Second):
+			require.Fail(t, "format kept waiting on stdin after the interrupt")
+		}
+	})
+
+	t.Run("after stdin is read", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		stdin := cancelAtEOF{r: strings.NewReader(unformattedProto), cancel: cancel}
+		var stdout, stderr bytes.Buffer
+
+		code := runCLIWithIO(ctx, args, stdin, &stdout, &stderr)
+
+		assert.Equal(t, api.ExitCodeInterrupted, code, stderr.String())
+		assert.Empty(t, stdout.String())
+	})
 }
 
 // Files are formatted in parallel, yet the first broken file in path order
