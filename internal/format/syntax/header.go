@@ -174,6 +174,30 @@ func (e *Expr) LastToken() int {
 	return -1
 }
 
+// First returns the first token of the expression, -1 when it has none.
+func (e *Expr) First() int {
+	if e == nil {
+		return -1
+	}
+	switch e.Kind {
+	case ExprLiteral, ExprPrefixed, ExprArray, ExprDict:
+		return e.Tok
+	case ExprPath:
+		return e.Path.First()
+	case ExprRange:
+		return e.X.First()
+	case ExprField:
+		if e.X != nil {
+			return e.X.First()
+		}
+		if e.Tok >= 0 {
+			return e.Tok
+		}
+		return e.Y.First()
+	}
+	return -1
+}
+
 // FirstToken returns the first token of a literal or path expression, -1
 // otherwise.
 func (e *Expr) FirstToken() int {

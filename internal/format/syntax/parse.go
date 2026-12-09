@@ -1138,7 +1138,7 @@ func (p *parser) parseExprSolo(c *cursor, where exprPlace) *Expr {
 			return el, el != nil
 		}, func(el *Expr, sep int) bool {
 			if in == inDict && el.Kind != ExprField {
-				p.errorAt(el.first(f), "unexpected expression, expected a message field")
+				p.errorAt(el.First(), "unexpected expression, expected a message field")
 				el = &Expr{Kind: ExprField, Tok: -1, Y: el}
 			}
 			e.Elems = append(e.Elems, *el)
@@ -1287,30 +1287,6 @@ func (t *Type) first(f *File) int {
 	return t.Path.First()
 }
 
-// first returns the first token of an expression.
-func (e *Expr) first(f *File) int {
-	if e == nil {
-		return -1
-	}
-	switch e.Kind {
-	case ExprLiteral, ExprPrefixed, ExprArray, ExprDict:
-		return e.Tok
-	case ExprPath:
-		return e.Path.First()
-	case ExprRange:
-		return e.X.first(f)
-	case ExprField:
-		if e.X != nil {
-			return e.X.first(f)
-		}
-		if e.Tok >= 0 {
-			return e.Tok
-		}
-		return e.Y.first(f)
-	}
-	return -1
-}
-
 // first returns the first token of a definition header (protocompile's
 // DeclDef span start), -1 when it has none.
 func (h *Header) first(f *File) int {
@@ -1318,7 +1294,7 @@ func (h *Header) first(f *File) int {
 	if h.Inputs != nil {
 		starts = append(starts, h.Inputs.Open)
 	}
-	starts = append(starts, h.Returns, h.Eq, h.Value.first(f))
+	starts = append(starts, h.Returns, h.Eq, h.Value.First())
 	if h.Options != nil {
 		starts = append(starts, h.Options.Open)
 	}

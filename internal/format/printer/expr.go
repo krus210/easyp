@@ -372,7 +372,7 @@ func (p *printer) printDict(e *syntax.Expr, gap gapStyle) {
 // line breaks with only spaces and tabs between them) between two dict
 // fields (sourceBlankLineBetweenFields).
 func (p *printer) sourceBlankLineBetween(prev, curr *syntax.Expr) bool {
-	last, first := exprLast(prev), exprFirst(curr)
+	last, first := exprLast(prev), curr.First()
 	if last < 0 || first < 0 {
 		return false
 	}
@@ -390,30 +390,6 @@ func (p *printer) sourceBlankLineBetween(prev, curr *syntax.Expr) bool {
 		}
 	}
 	return false
-}
-
-// exprFirst returns the first token of an expression, -1 if unknown.
-func exprFirst(e *syntax.Expr) int {
-	if e == nil {
-		return -1
-	}
-	switch e.Kind {
-	case syntax.ExprLiteral, syntax.ExprPrefixed, syntax.ExprArray, syntax.ExprDict:
-		return e.Tok
-	case syntax.ExprPath:
-		return e.Path.First()
-	case syntax.ExprRange:
-		return exprFirst(e.X)
-	case syntax.ExprField:
-		if e.X != nil {
-			return exprFirst(e.X)
-		}
-		if e.Tok >= 0 {
-			return e.Tok
-		}
-		return exprFirst(e.Y)
-	}
-	return -1
 }
 
 // exprLast returns the last token of an expression, -1 if unknown.

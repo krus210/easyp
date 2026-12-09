@@ -167,14 +167,14 @@ func (p *parser) legalizeSyntax(idx int, first *int) {
 	case expr.Kind == ExprLiteral && f.isString(expr.Tok):
 		name = f.stringValue(expr.Tok, expr.Last)
 	case expr.Kind == ExprLiteral || expr.Kind == ExprPath:
-		name = string(f.src[f.ts.Starts[expr.first(f)]:f.tokenEnd(exprLast(f, expr))])
+		name = string(f.src[f.ts.Starts[expr.First()]:f.tokenEnd(exprLast(f, expr))])
 	default:
-		p.errorAt(expr.first(f), "unexpected expression, expected a string")
+		p.errorAt(expr.First(), "unexpected expression, expected a string")
 		return
 	}
 	value, valid := syntaxModes[name]
 	if !valid {
-		p.errorAt(expr.first(f), "unrecognized syntax or edition value")
+		p.errorAt(expr.First(), "unrecognized syntax or edition value")
 	} else {
 		if value.isEdition() && d.Kind == DeclSyntax {
 			p.errorAt(h.Keyword, "editions must use the `edition` keyword")
@@ -183,7 +183,7 @@ func (p *parser) legalizeSyntax(idx int, first *int) {
 			p.errorAt(h.Keyword, "this value must use the `syntax` keyword")
 		}
 		if expr.Kind != ExprLiteral || !f.isString(expr.Tok) {
-			p.errorAt(expr.first(f), "the value must be a string literal")
+			p.errorAt(expr.First(), "the value must be a string literal")
 		}
 	}
 	if p.syntax == syntaxUnknown {
@@ -326,7 +326,7 @@ func (p *parser) legalizeImport(d *Decl) {
 		}
 		return
 	case expr.Kind != ExprLiteral || !f.isString(expr.Tok):
-		p.errorAt(expr.first(f), "unexpected import path, expected a string")
+		p.errorAt(expr.First(), "unexpected import path, expected a string")
 		return
 	}
 	isOption := false
@@ -609,7 +609,7 @@ func (p *parser) legalizeTypeDefLike(d *Decl, start int) {
 	if h.Eq >= 0 || h.Value != nil {
 		at := h.Eq
 		if at < 0 {
-			at = h.Value.first(f)
+			at = h.Value.First()
 		}
 		p.errorAt(at, "unexpected value")
 	}
@@ -688,7 +688,7 @@ func (p *parser) legalizeMethod(d *Decl, start int) {
 	if h.Eq >= 0 || h.Value != nil {
 		at := h.Eq
 		if at < 0 {
-			at = h.Value.first(p.f)
+			at = h.Value.First()
 		}
 		p.errorAt(at, "unexpected value")
 	}
