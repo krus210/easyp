@@ -60,6 +60,11 @@ project.
 | Check Task dispatch offline | <code>task dev-tools:check</code> |
 | Build the current Docker image locally | <code>task docker:build</code> |
 | Validate/generate the native v1 example | <code>task proto:check</code> |
+| Check the <code>easyp format</code> corpus against the pinned buf | <code>task format:check</code> |
+| Regenerate the format corpus expected outputs | <code>task format:reference</code> |
+| Compare formatting of pinned googleapis with stored hashes | <code>task format:googleapis</code> (<code>format:googleapis:update</code> regenerates them) |
+| Compare formatting with the protocompile oracle | <code>task format:oracle</code>, <code>task format:oracle:coverage</code> |
+| Fuzz formatting against the oracle | <code>task format:fuzz</code> (<code>FUZZTIME</code>, default 30s) |
 
 ## Build and Install
 
