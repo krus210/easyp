@@ -100,8 +100,21 @@ func (f *file) changed() bool {
 // is written unless every file formats: a file with syntax errors that buf
 // rejects, or whose formatting would lose source (see Source), fails the run
 // with a *Failure at its first error in path order. A cancelled ctx stops
-// the run before anything is written and returns its error.
+// the run and returns its error, also in place of any other error. Writes are
+// not transactional: ctx is checked before each file is written, and files
+// written before the cancellation stay.
 func Run(ctx context.Context, opts Options) error {
+	err := run(ctx, opts)
+	if err == nil {
+		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return fmt.Errorf("Err: %w", ctxErr)
+	}
+	return err
+}
+
+func run(ctx context.Context, opts Options) error {
 	if opts.StdinFilepath != "" {
 		return runStdin(ctx, opts)
 	}
@@ -136,6 +149,9 @@ func Run(ctx context.Context, opts Options) error {
 			if !f.changed() {
 				continue
 			}
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("Err: %w", err)
+			}
 			if err := writeFile(f.path, f.formatted); err != nil {
 				return fmt.Errorf("writeFile: %w", err)
 			}
@@ -149,7 +165,7 @@ func Run(ctx context.Context, opts Options) error {
 			return fmt.Errorf("writeFile: %w", err)
 		}
 	default:
-		if err := writeDir(opts.Root, opts.Output, files); err != nil {
+		if err := writeDir(ctx, opts.Root, opts.Output, files); err != nil {
 			return fmt.Errorf("writeDir: %w", err)
 		}
 	}
@@ -346,7 +362,7 @@ func writeFile(path string, content []byte) (err error) {
 
 // writeDir writes every formatted file below the output directory at its path
 // relative to the input, creating the directory like buf.
-func writeDir(root, output string, files []file) error {
+func writeDir(ctx context.Context, root, output string, files []file) error {
 	dir := resolve(root, output)
 	info, err := os.Stat(dir)
 	switch {
@@ -357,6 +373,9 @@ func writeDir(root, output string, files []file) error {
 		return failuref("%s: not a directory", output)
 	}
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("Err: %w", err)
+		}
 		target := filepath.Join(dir, filepath.FromSlash(f.rel))
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return fmt.Errorf("MkdirAll: %w", err)

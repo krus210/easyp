@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -179,6 +180,90 @@ func TestFormatStdinInterruptedExits130(t *testing.T) {
 		assert.Equal(t, api.ExitCodeInterrupted, code, stderr.String())
 		assert.Empty(t, stdout.String())
 	})
+}
+
+// An interrupt while broken stdin is parsed wins over the parse failure. The
+// interrupt is seen by Err once stdin is read, while Done stays open, so it
+// arrives after reading and before the parse error is returned.
+func TestFormatStdinInterruptedBeforeParseFailureExits130(t *testing.T) {
+	var atEOF atomic.Bool
+	ctx := cancelOnce{Context: t.Context(), done: atEOF.Load}
+	stdin := io.MultiReader(strings.NewReader(brokenProto), eofHook{onEOF: func() { atEOF.Store(true) }})
+	var stdout, stderr bytes.Buffer
+
+	code := runCLIWithIO(ctx, []string{"easyp", "format", "--stdin-filepath", "f.proto"}, stdin, &stdout, &stderr)
+
+	assert.Equal(t, api.ExitCodeInterrupted, code, stderr.String())
+	assert.Empty(t, stdout.String())
+	assert.NotContains(t, stderr.String(), "Failure")
+}
+
+// cancelOnce is a context interrupted, as by SIGINT, once done reports true:
+// the interrupt arrives at a point the test observes on disk.
+type cancelOnce struct {
+	context.Context
+	done func() bool
+}
+
+func (c cancelOnce) Err() error {
+	if c.done() {
+		return context.Canceled
+	}
+	return c.Context.Err()
+}
+
+// eofHook is an empty reader that calls onEOF when it is read.
+type eofHook struct {
+	onEOF func()
+}
+
+func (e eofHook) Read([]byte) (int, error) {
+	e.onEOF()
+	return 0, io.EOF
+}
+
+// An interrupt after the first file is written stops further writes and exits
+// 130; files already written stay.
+func TestFormatInterruptedWhileWritingStopsAndExits130(t *testing.T) {
+	const count = 50
+	cases := []struct {
+		name string
+		args []string
+		// written is the path of the n-th result relative to the workspace.
+		written func(n int) string
+	}{
+		{name: "output directory", args: []string{"-o", "out"}, written: func(n int) string { return fmt.Sprintf("out/f%02d.proto", n) }},
+		{name: "write", args: []string{"-w"}, written: func(n int) string { return fmt.Sprintf("f%02d.proto", n) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for i := range count {
+				writeCLITestFile(t, dir, fmt.Sprintf("f%02d.proto", i), unformattedProto)
+			}
+			isFormatted := func(n int) bool {
+				content, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(tc.written(n))))
+				return err == nil && string(content) == formattedProto
+			}
+			ctx := cancelOnce{Context: t.Context(), done: func() bool { return isFormatted(0) }}
+
+			code, stdout, stderr := runFormatContext(t, ctx, dir, tc.args...)
+
+			assert.Equal(t, api.ExitCodeInterrupted, code, stderr)
+			assert.Empty(t, stdout)
+			assert.NotContains(t, stderr, "Failure")
+			assert.True(t, isFormatted(0), "the file written before the interrupt stays")
+			assert.False(t, isFormatted(1), "a file was written after the interrupt")
+		})
+	}
+}
+
+func runFormatContext(t *testing.T, ctx context.Context, dir string, args ...string) (int, string, string) {
+	t.Helper()
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	code := runCLIWithWriters(ctx, append([]string{"easyp", "format"}, args...), &stdout, &stderr)
+	return code, stdout.String(), stderr.String()
 }
 
 // Files are formatted in parallel, yet the first broken file in path order
