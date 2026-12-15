@@ -79,6 +79,10 @@ func TestFormatSelectionMatchesBuf(t *testing.T) {
 		// disabled a symlinked directory holds no files.
 		{name: "write file below symlinked dir disabled", files: map[string]string{"ext/f.proto": "message.proto"}, links: map[string]string{"ws/alias": "../ext"}, cwd: "ws", args: []string{"-w", "--disable-symlinks", "alias/f.proto"}},
 		{name: "write file below symlinked dir", files: map[string]string{"ext/f.proto": "message.proto"}, links: map[string]string{"ws/alias": "../ext"}, cwd: "ws", args: []string{"-w", "alias/f.proto"}},
+		// Links into a skipped directory named by --path are formatted
+		// whichever of them the walk reaches first.
+		{name: "path names first link into skipped dir", files: skippedLinkFiles, links: skippedLinks, args: []string{"--exit-code", "--path", "aa"}},
+		{name: "path names last link into skipped dir", files: skippedLinkFiles, links: skippedLinks, args: []string{"--exit-code", "--path", "zz"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -86,6 +90,13 @@ func TestFormatSelectionMatchesBuf(t *testing.T) {
 		})
 	}
 }
+
+// skippedLinkFiles holds an unformatted file in a directory skipped without
+// a path, reached through two symlinks sorted before and after it.
+var (
+	skippedLinkFiles = map[string]string{"node_modules/a.proto": "message.proto", "other.proto": "service.golden"}
+	skippedLinks     = map[string]string{"aa": "node_modules", "zz": "node_modules"}
+)
 
 // Deviation 10: with --disable-symlinks an explicit path is refused when any
 // directory on the way to the file is a symlink: below the working directory

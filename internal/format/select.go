@@ -284,6 +284,13 @@ func (w *walker) visit(walkPath, resolved string, viaLink bool, info fs.FileInfo
 		if _, ok := w.seen[resolved]; ok && viaLink {
 			return nil
 		}
+	}
+	// A skipped directory is not marked as visited, so that a link to it
+	// named by --path is still followed when the walk reaches it later.
+	if info.IsDir() && walkPath != w.root && w.skipDir != nil && w.skipDir(walkPath) {
+		return nil
+	}
+	if w.symlinks {
 		w.seen[resolved] = struct{}{}
 	}
 	if !info.IsDir() {
@@ -291,9 +298,6 @@ func (w *walker) visit(walkPath, resolved string, viaLink bool, info fs.FileInfo
 			return nil
 		}
 		return visit(walkPath)
-	}
-	if walkPath != w.root && w.skipDir != nil && w.skipDir(walkPath) {
-		return nil
 	}
 	dir, err := os.Open(resolved)
 	if err != nil {
