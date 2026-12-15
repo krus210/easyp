@@ -242,7 +242,7 @@ Other flags match buf: `-o/--output`, `--path`, `--exclude-path`, `--disable-sym
 7. Comments next to a separator in a message literal are kept: a comment on its own line before an omitted `,`, or an inline comment before an explicit `,`/`;` (`{ a: 1 /*c*/; b: 2 }`). buf drops them.
 8. A message-literal field written with `=` keeps a space on both sides: `{a = 1}`. buf prints `{a= 1}`.
 9. A compound import path (`import "b" ".proto";`) stays on one line. buf breaks it across lines.
-10. With `--disable-symlinks`, an explicit path is refused when any directory on the way to the file is a symlink, not only its direct parent; buf formats `alias/sub/f.proto` through a symlinked `alias` and can rewrite a file outside the chosen tree.
+10. With `--disable-symlinks`, an explicit path is refused when any directory on the way to the file is a symlink, not only its direct parent; buf formats `alias/sub/f.proto` through a symlinked `alias` and can rewrite a file outside the chosen tree. Nothing is written through a symlink either: a file that `-w` or `-o` would write is refused, before anything is written, when it or a directory on the way to it is a symlink; buf writes through the link.
 
 Deviations 6–9 are buf defects: EasyP does not reproduce them, so on those inputs its output differs from buf's.
 

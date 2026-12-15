@@ -51,7 +51,7 @@ var (
 	}
 	flagFormatDisableSymlinks = &cli.BoolFlag{
 		Name:  "disable-symlinks",
-		Usage: "do not follow symlinks",
+		Usage: "do not follow symlinks when selecting or writing files",
 	}
 	flagFormatStdinFilepath = &cli.StringFlag{
 		Name: "stdin-filepath",

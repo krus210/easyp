@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -31,7 +32,8 @@ type Options struct {
 	Paths []string
 	// ExcludePaths removes these files or directories from a directory input.
 	ExcludePaths []string
-	// DisableSymlinks stops following symlinks while selecting files.
+	// DisableSymlinks stops following symlinks while selecting files and
+	// refuses to write any file through a symlink (deviation 10).
 	DisableSymlinks bool
 	// Diff prints a unified diff of every changed file to Stdout like buf
 	// format -d, using the system diff. Alone it prints nothing else; with
@@ -124,6 +126,11 @@ func run(ctx context.Context, opts Options) error {
 	selected, err := selectFiles(opts)
 	if err != nil {
 		return fmt.Errorf("selectFiles: %w", err)
+	}
+	if opts.DisableSymlinks {
+		if err := refuseSymlinkedTargets(opts, selected); err != nil {
+			return err
+		}
 	}
 	files, err := formatFiles(ctx, selected)
 	if err != nil {
@@ -340,6 +347,38 @@ func resolve(root, p string) string {
 		return filepath.Clean(p)
 	}
 	return filepath.Join(root, p)
+}
+
+// refuseSymlinkedTargets fails, before anything is written, when a file the
+// run would write is a symlink or lies below one (deviation 10). The
+// directories checked are those of symlinkedDir.
+func refuseSymlinkedTargets(opts Options, files []selected) error {
+	type target struct{ path, display string }
+	var targets []target
+	switch {
+	case opts.Diff && !opts.Write && isStdout(opts.Output):
+	case opts.Write:
+		for _, f := range files {
+			targets = append(targets, target{path: f.path, display: f.display})
+		}
+	case isStdout(opts.Output):
+	case filepath.Ext(opts.Output) == ".proto":
+		targets = append(targets, target{path: resolve(opts.Root, opts.Output), display: opts.Output})
+	default:
+		dir := resolve(opts.Root, opts.Output)
+		for _, f := range files {
+			rel := filepath.FromSlash(f.rel)
+			targets = append(targets, target{path: filepath.Join(dir, rel), display: filepath.Join(opts.Output, rel)})
+		}
+	}
+	root := filepath.Clean(opts.Root)
+	for _, t := range targets {
+		info, err := os.Lstat(t.path)
+		if (err == nil && info.Mode()&fs.ModeSymlink != 0) || symlinkedDir(root, filepath.Dir(t.path)) {
+			return failuref(`cannot write "%s" through a symlink with --disable-symlinks`, t.display)
+		}
+	}
+	return nil
 }
 
 // writeFile replaces the content of path like buf: existing files keep their

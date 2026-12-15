@@ -83,6 +83,13 @@ func TestFormatSelectionMatchesBuf(t *testing.T) {
 		// whichever of them the walk reaches first.
 		{name: "path names first link into skipped dir", files: skippedLinkFiles, links: skippedLinks, args: []string{"--exit-code", "--path", "aa"}},
 		{name: "path names last link into skipped dir", files: skippedLinkFiles, links: skippedLinks, args: []string{"--exit-code", "--path", "zz"}},
+		// Without --disable-symlinks output paths are written through
+		// symlinks, as in buf.
+		{name: "output file through symlink", files: outputLinkFiles, links: map[string]string{"out.proto": "other/x.proto"}, args: []string{"-o", "out.proto", "src"}},
+		{name: "output dir through symlinked file", files: outputLinkFiles, links: map[string]string{"out/a.proto": "../other/x.proto"}, args: []string{"-o", "out", "src"}},
+		{name: "output symlinked dir", files: outputLinkFiles, links: map[string]string{"out": "other"}, args: []string{"-o", "out", "src"}},
+		{name: "output symlinked dir disabled", files: outputLinkFiles, links: map[string]string{"out": "other"}, args: []string{"--disable-symlinks", "-o", "out", "src"}},
+		{name: "output dir through symlinked dir", files: outputLinkFiles, links: map[string]string{"out/sub": "../other"}, args: []string{"-o", "out", "src"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,6 +104,10 @@ var (
 	skippedLinkFiles = map[string]string{"node_modules/a.proto": "message.proto", "other.proto": "service.golden"}
 	skippedLinks     = map[string]string{"aa": "node_modules", "zz": "node_modules"}
 )
+
+// outputLinkFiles holds an input directory src and a file other/x.proto that
+// output symlinks point to.
+var outputLinkFiles = map[string]string{"src/a.proto": "message.proto", "src/sub/b.proto": "enum.proto", "other/x.proto": "service.golden"}
 
 // Deviation 10: with --disable-symlinks an explicit path is refused when any
 // directory on the way to the file is a symlink: below the working directory
@@ -136,6 +147,66 @@ func TestFormatDeviation10RefusesSymlinkedAncestors(t *testing.T) {
 			require.Equal(t, api.ExitCodeOK, buf.code, "buf no longer formats through a symlinked ancestor; drop deviation 10: %s", buf.stderr)
 			require.True(t, buf.stdout != "" || buf.tree["ext/sub/f.proto"] != untouched["ext/sub/f.proto"],
 				"buf no longer formats through a symlinked ancestor; drop deviation 10")
+
+			got := runEasypFormatCase(t, tc)
+			assert.Equal(t, api.ExitCodeError, got.code)
+			assert.Empty(t, got.stdout)
+			assert.Equal(t, "Failure: "+c.failure+"\n", got.stderr)
+			assert.Equal(t, untouched, got.tree, "files after the run")
+		})
+	}
+}
+
+// Deviation 10: with --disable-symlinks nothing is written through a
+// symlink: an output file or a directory on the way to it that is a symlink
+// refuses the run before anything is written. buf writes through such links.
+// Each case first checks that buf still does so; when it stops, this part of
+// the deviation can be dropped.
+//
+// Cases use t.Chdir and therefore stay sequential.
+func TestFormatDeviation10RefusesSymlinkedOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	cases := []struct {
+		name    string
+		links   map[string]string
+		args    []string
+		failure string
+	}{
+		{
+			name:    "output file",
+			links:   map[string]string{"out.proto": "other/x.proto"},
+			args:    []string{"--disable-symlinks", "-o", "out.proto", "src"},
+			failure: `cannot write "out.proto" through a symlink with --disable-symlinks`,
+		},
+		{
+			name:    "output file below symlinked dir",
+			links:   map[string]string{"alias": "other"},
+			args:    []string{"--disable-symlinks", "-o", "alias/new.proto", "src"},
+			failure: `cannot write "alias/new.proto" through a symlink with --disable-symlinks`,
+		},
+		{
+			name:    "output dir with symlinked file",
+			links:   map[string]string{"out/a.proto": "../other/x.proto"},
+			args:    []string{"--disable-symlinks", "-o", "out", "src"},
+			failure: `cannot write "out/a.proto" through a symlink with --disable-symlinks`,
+		},
+		{
+			name:    "symlinked intermediate output dir",
+			links:   map[string]string{"out/sub": "../other"},
+			args:    []string{"--disable-symlinks", "-o", "out", "src"},
+			failure: `cannot write "out/sub/b.proto" through a symlink with --disable-symlinks`,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tc := formatModeCase{name: c.name, files: outputLinkFiles, links: c.links, args: c.args}
+			untouched := snapshotTree(t, layoutFormatCase(t, tc))
+
+			buf := runBufFormatCase(t, tc)
+			require.Equal(t, api.ExitCodeOK, buf.code, "buf no longer writes through output symlinks; drop this part of deviation 10: %s", buf.stderr)
+			require.NotEqual(t, untouched, buf.tree, "buf no longer writes through output symlinks; drop this part of deviation 10")
 
 			got := runEasypFormatCase(t, tc)
 			assert.Equal(t, api.ExitCodeError, got.code)
