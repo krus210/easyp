@@ -69,12 +69,20 @@ func TestFormatDiffHeaderUsesSlashes(t *testing.T) {
 	if _, err := exec.LookPath("diff"); err != nil {
 		t.Skip("no diff program in PATH")
 	}
-	for _, args := range [][]string{{"-d"}, {"-d", "a"}, {"-d", "a/b/x.proto"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "current directory", args: []string{"-d"}},
+		{name: "directory", args: []string{"-d", "a"}},
+		{name: "file", args: []string{"-d", "a/b/x.proto"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeCLITestFile(t, dir, "a/b/x.proto", unformattedProto)
 
-			code, stdout, stderr := runFormat(t, dir, args...)
+			code, stdout, stderr := runFormat(t, dir, tc.args...)
 
 			require.Equal(t, api.ExitCodeOK, code, stderr)
 			lines := strings.SplitN(stdout, "\n", 4)

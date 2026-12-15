@@ -61,6 +61,7 @@ func TestFormatBinaryExitCodes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the easyp binary")
 	}
+	t.Parallel()
 	binPath := buildFormatBinary(t)
 
 	cases := []struct {
@@ -80,6 +81,7 @@ func TestFormatBinaryExitCodes(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := layoutFormatCase(t, formatModeCase{files: modeFiles})
 			writeCLITestFile(t, dir, "broken/b.proto", brokenProto)
 			cmd := exec.CommandContext(t.Context(), binPath, append([]string{"format"}, tc.args...)...)
@@ -106,8 +108,17 @@ func TestFormatBinaryExitCodes(t *testing.T) {
 // formatting stops, nothing is written and the exit code is 130, also for
 // -d, whose interrupted diff is no failure.
 func TestFormatInterruptedExits130(t *testing.T) {
-	for _, args := range [][]string{{"-w"}, {"-d"}, {"-d", "-w"}, {"--exit-code"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "write", args: []string{"-w"}},
+		{name: "diff", args: []string{"-d"}},
+		{name: "diff and write", args: []string{"-d", "-w"}},
+		{name: "exit code", args: []string{"--exit-code"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeCLITestFile(t, dir, "a.proto", unformattedProto)
 			t.Chdir(dir)
@@ -115,7 +126,7 @@ func TestFormatInterruptedExits130(t *testing.T) {
 			cancel()
 			var stdout, stderr bytes.Buffer
 
-			code := runCLIWithWriters(ctx, append([]string{"easyp", "format"}, args...), &stdout, &stderr)
+			code := runCLIWithWriters(ctx, append([]string{"easyp", "format"}, tc.args...), &stdout, &stderr)
 
 			assert.Equal(t, api.ExitCodeInterrupted, code)
 			assert.Empty(t, stdout.String())
