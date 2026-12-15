@@ -10,6 +10,7 @@ package oracle
 import (
 	"bytes"
 	"cmp"
+	"fmt"
 	"slices"
 
 	"github.com/bufbuild/protocompile/experimental/ast/printer"
@@ -100,7 +101,7 @@ func Parse(path string, src []byte) (Result, error) {
 	}
 	out, err := printer.PrintFile(printer.Options{Format: true, Formatting: printer.Legacy()}, file)
 	if err != nil {
-		return res, err
+		return res, fmt.Errorf("PrintFile: %w", err)
 	}
 	res.Output = out
 	return res, nil

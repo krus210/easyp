@@ -62,7 +62,7 @@ func compareWithOracle(src []byte, formatSource func([]byte) ([]byte, error)) (s
 	}
 	parsed, err := syntax.Parse(src)
 	if err != nil {
-		return "", fmt.Errorf("syntax.Parse: %w", err)
+		return "", fmt.Errorf("Parse: %w", err)
 	}
 	got := spans(parsed)
 	if i := firstDiff(got, res.Tokens); i >= 0 {
@@ -79,7 +79,7 @@ func compareWithOracle(src []byte, formatSource func([]byte) ([]byte, error)) (s
 
 	lost, err := syntax.FirstLost(src, []byte(res.Output))
 	if err != nil {
-		return "", fmt.Errorf("syntax.FirstLost: %w", err)
+		return "", fmt.Errorf("FirstLost: %w", err)
 	}
 	out, err := formatSource(src)
 	var synErr *syntax.Error

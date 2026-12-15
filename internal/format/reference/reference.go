@@ -102,13 +102,29 @@ func ensureBuf(ctx context.Context, pin BufPin) (string, error) {
 		return path, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("verify: %s: %w", path, err)
+		return "", fmt.Errorf("verify: %w", &locatedError{location: path, err: err})
 	}
 	url := pin.DownloadURL + asset.Name
 	if err := download(ctx, url, dir, path, asset.SHA256); err != nil {
-		return "", fmt.Errorf("download: %s: %w", url, err)
+		return "", fmt.Errorf("download: %w", &locatedError{location: url, err: err})
 	}
 	return path, nil
+}
+
+// locatedError names the file or URL an operation failed on.
+type locatedError struct {
+	location string
+	err      error
+}
+
+// Error implements error.
+func (e *locatedError) Error() string {
+	return e.location + ": " + e.err.Error()
+}
+
+// Unwrap returns the underlying error.
+func (e *locatedError) Unwrap() error {
+	return e.err
 }
 
 func verify(path, want string) error {
