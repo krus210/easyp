@@ -60,10 +60,15 @@ func runCLI(args []string) int {
 }
 
 func runCLIWithWriters(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	return runCLIWithIO(ctx, args, os.Stdin, stdout, stderr)
+}
+
+func runCLIWithIO(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	app := newApp()
+	app.Reader = stdin
 	app.Writer = stdout
 	app.ErrWriter = stderr
 	if err := app.RunContext(ctx, args); err != nil {
@@ -106,6 +111,7 @@ func newApp() *cli.App {
 		Version:     version.System(),
 		Description: "Manage protobuf dependencies, lint APIs, generate code, and check compatibility.",
 		Commands: buildCommand(
+			api.Build{},
 			api.Lint{},
 			api.Mod{},
 			api.Get{},
@@ -117,6 +123,8 @@ func newApp() *cli.App {
 			api.SchemaGen{},
 			api.Validate{},
 			api.BreakingCheck{},
+			api.Format{},
+			api.LSP{},
 		),
 		Flags: []cli.Flag{
 			flags.Frozen(),

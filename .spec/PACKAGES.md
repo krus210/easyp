@@ -7,7 +7,8 @@
 |---------|------------|----------------|
 | <code>cmd/easyp</code> | <code>main.go</code> | Registered CLI commands, logger and global flags |
 | <code>cmd/easyp-mcp</code> | <code>main.go</code> | Separate MCP server entry point |
-| <code>internal/api</code> | <code>get_v1.go</code>, <code>mod_v1*.go</code>, <code>generate.go</code> | Parse command inputs and call module/generation operations |
+| <code>internal/api</code> | <code>build.go</code>, <code>get_v1.go</code>, <code>mod_v1*.go</code>, <code>generate.go</code> | Parse command inputs and call build/module/generation operations |
+| <code>internal/build</code> | <code>build.go</code>, <code>format.go</code>, <code>output.go</code> | Producer module compilation, path/package selection, deterministic <code>FileDescriptorSet</code> encoding and preflighted atomic output |
 | <code>internal/api</code> | <code>lint_v1.go</code>, <code>breaking_v1.go</code>, <code>policy_v1.go</code>, <code>policy_imports.go</code>, <code>runtime.go</code> | Policy selection, import-root preparation, lint/breaking engine composition and output |
 | <code>internal/api</code> | <code>validate.go</code>, <code>schema_gen.go</code>, <code>ls_files_v1.go</code>, <code>init_v1.go</code> | Validation presentation, schema generation, file listing and project initialization |
 | <code>internal/api</code> | <code>migrate.go</code>, <code>migrate_interactive.go</code>, <code>migrate_prompt.go</code> | Flag-only migration and terminal wizard, preview and authorization prompts |
@@ -35,6 +36,11 @@
 | <code>internal/core</code> | <code>breaking_check.go</code>, <code>breaking_profiles.go</code> | Compare current/historical proto descriptors |
 | <code>internal/protoast</code> | <code>protoast.go</code>, <code>build.go</code>, <code>outline.go</code>, <code>walk.go</code>, <code>comments.go</code> | Local lint view over the compiler's syntax tree; owns EasyP's rune-column position contract |
 | <code>internal/rules</code> | <code>builder.go</code> and individual rules | Named lint groups and implementations of <code>core.Rule</code> |
+| <code>internal/format</code> | <code>format.go</code>, <code>run.go</code>, <code>select.go</code>, <code>diff.go</code> | <code>easyp format</code>: <code>Source</code> formats one file byte for byte like the pinned buf, except for the buf defects it fixes (deviations 6–9); <code>Run</code> selects files, formats them in parallel and writes stdout, files, <code>-o</code> or <code>-d</code> output, returning <code>ErrUnformatted</code> or <code>*Failure</code> |
+| <code>internal/format/syntax</code> | <code>tokens.go</code>, <code>parse.go</code>, <code>legalize.go</code>, <code>guard.go</code> | Lossless tree over easyprotoc tokens with protocompile's recovering parser, first-error positions and the source-loss guard |
+| <code>internal/format/printer</code> | <code>printer.go</code>, <code>trivia.go</code>, <code>decl.go</code>, <code>expr.go</code> | Port of protocompile's Legacy printer: comment attachment, layout and canonical header order |
+| <code>internal/format/reference</code> | <code>reference.go</code>, <code>reference.json</code> | Pin of the reference buf release and protocompile commit; checksum-verified buf binary for tests |
+| <code>internal/format/oracle</code> | <code>oracle.go</code>, <code>fuzz_test.go</code> | Separate test module: compares <code>easyp format</code> with protocompile on the corpus and by fuzzing |
 
 <code>modules</code> and <code>generation</code> are callable with <code>context.Context</code> and explicit inputs. Core no longer owns dependency downloads or lock updates. CLI code does not know the physical Git cache layout.
 
