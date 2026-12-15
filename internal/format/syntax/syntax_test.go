@@ -98,8 +98,8 @@ func TestParseBuildsDeclTree(t *testing.T) {
 }
 
 // TestParseRecoversFromSyntaxErrors checks the corrupt decision and the
-// first error position on small broken inputs. Expected values are what the
-// protocompile oracle reports (internal/format/oracle); columns count bytes.
+// first error position on small broken inputs. Expected values are what
+// protocompile at the reference commit reports; columns count bytes.
 func TestParseRecoversFromSyntaxErrors(t *testing.T) {
 	t.Parallel()
 

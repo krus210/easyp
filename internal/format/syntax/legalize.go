@@ -28,8 +28,9 @@ import (
 // corrupt definitions differently, and the position of the first error buf
 // prints for a rejected file. The checks ported here are those that mark
 // definitions corrupt and those whose errors can precede them; semantic
-// checks that never come first in a rejected file are left out. The oracle
-// tests compare the result with protocompile on every broken corpus file.
+// checks that never come first in a rejected file are left out. The corrupt
+// definitions and the first error must be those protocompile reports at the
+// reference commit.
 
 // noun is protocompile's taxa noun for a scope or a definition: the scope a
 // declaration is parsed in and what legalization checks it against.
