@@ -8,12 +8,12 @@ go 1.26.7
 require (
 	github.com/bufbuild/protocompile v0.14.2-0.20261020145055-56248e843b50
 	github.com/easyp-tech/easyp v0.0.0-00010101000000-000000000000
+	github.com/easyp-tech/easyprotoc v0.3.0
 	github.com/stretchr/testify v1.11.1
 )
 
 require (
 	github.com/davecgh/go-spew v1.1.1 // indirect
-	github.com/easyp-tech/easyprotoc v0.2.0 // indirect
 	github.com/kr/text v0.2.0 // indirect
 	github.com/petermattis/goid v0.0.0-20260716134002-a9b348f0a2b9 // indirect
 	github.com/pmezard/go-difflib v1.0.0 // indirect
