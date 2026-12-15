@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/urfave/cli/v2"
 
@@ -72,7 +73,7 @@ func (f Format) Command() *cli.Command {
 			"Flags go before the path. No protobuf.mod, protobuf.lock or network access is needed.",
 		Action: f.Action,
 		OnUsageError: func(ctx *cli.Context, err error, _ bool) error {
-			return failureExit(ctx, quoteFlagName(err.Error()), err)
+			return failureExit(ctx, err.Error(), err)
 		},
 		Flags: []cli.Flag{
 			flagFormatDiff,
@@ -126,23 +127,34 @@ func (f Format) Action(ctx *cli.Context) error {
 	}
 }
 
-// quoteFlagName quotes the flag in the flag package's messages for an
-// unknown or malformed flag, so that a name with a line break or another
-// control character stays on the one failure line.
-func quoteFlagName(message string) string {
-	for _, prefix := range []string{"flag provided but not defined: ", "bad flag syntax: "} {
-		if name, ok := strings.CutPrefix(message, prefix); ok {
-			return prefix + strconv.Quote(name)
-		}
+// escapeControl escapes control characters other than tab, such as a line
+// break in a path or flag name given by the user, so that a failure stays on
+// one line.
+func escapeControl(message string) string {
+	if !strings.ContainsFunc(message, isEscaped) {
+		return message
 	}
-	return message
+	var b strings.Builder
+	for _, r := range message {
+		if isEscaped(r) {
+			quoted := strconv.QuoteRune(r)
+			b.WriteString(quoted[1 : len(quoted)-1])
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func isEscaped(r rune) bool {
+	return r != '\t' && unicode.IsControl(r)
 }
 
 // failureExit prints message like buf prints a failure, as the only line on
-// stderr, and exits with ExitCodeError. Usage errors are printed the same
-// way, without help text.
+// stderr with control characters escaped, and exits with ExitCodeError.
+// Usage errors are printed the same way, without help text.
 func failureExit(ctx *cli.Context, message string, err error) error {
-	if _, writeErr := fmt.Fprintf(ctx.App.ErrWriter, "Failure: %s\n", message); writeErr != nil {
+	if _, writeErr := fmt.Fprintf(ctx.App.ErrWriter, "Failure: %s\n", escapeControl(message)); writeErr != nil {
 		return fmt.Errorf("Fprintf: %w", writeErr)
 	}
 	return loggedExit(ExitCodeError, err)

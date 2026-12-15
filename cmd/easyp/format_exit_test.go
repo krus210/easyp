@@ -352,6 +352,18 @@ func TestFormatUsageErrorsPrintOneFailureLine(t *testing.T) {
 	}
 }
 
+// A control character in a path given by the user is escaped, so that the
+// failure stays on one line.
+func TestFormatPathWithLineBreakPrintsOneFailureLine(t *testing.T) {
+	dir := t.TempDir()
+
+	code, stdout, stderr := runFormat(t, dir, "absent\npath")
+
+	assert.Equal(t, api.ExitCodeError, code, stderr)
+	assert.Empty(t, stdout)
+	assert.Equal(t, `Failure: Module "path: "absent\npath"" had no .proto files`+"\n", stderr)
+}
+
 func TestFormatUnreadableFilePrintsOneFailureLine(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("needs a file permission the user cannot bypass")
