@@ -16,6 +16,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # The format corpus check needs the merge-base with the PR base.
+          fetch-depth: 0
 
       - name: Install Go
         uses: actions/setup-go@v5
@@ -51,6 +54,11 @@ jobs:
       # the format corpus expected outputs would change them.
       - name: Verify format corpus against pinned buf
         run: task format:check
+
+      # On pull requests, fails when a corpus input was modified or
+      # deleted: cases are append-only. A no-op on pushes.
+      - name: Verify format corpus inputs are append-only
+        run: task format:corpus
 
       - name: Validate native v1 repository example
         run: task proto:check

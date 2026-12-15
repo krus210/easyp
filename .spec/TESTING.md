@@ -301,9 +301,11 @@ task dev-tools:check
 task proto:check
 
 # easyp format against the pinned buf: corpus check and regeneration,
-# googleapis hashes, protocompile oracle, its corpus coverage and fuzzing
+# append-only corpus inputs, googleapis hashes, protocompile oracle, its
+# corpus coverage and fuzzing
 task format:check
 task format:reference
+task format:corpus BASE=main
 task format:googleapis
 task format:googleapis:update
 task format:oracle

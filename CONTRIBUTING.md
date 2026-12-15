@@ -26,6 +26,7 @@ task dev-tools:check   # verify Taskfile targets offline
 ```sh
 task format:check              # corpus expected outputs equal what the pinned buf prints
 task format:reference          # regenerate the corpus expected outputs with the pinned buf
+task format:corpus BASE=main   # corpus inputs are append-only: fail if one changed since BASE
 task format:googleapis         # compare the pinned googleapis commit with the stored hashes
 task format:googleapis:update  # regenerate those hashes with the pinned buf
 task format:oracle             # compare with the protocompile oracle (nested module)

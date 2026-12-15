@@ -75,6 +75,11 @@ tasks:
     cmds:
       - go test -count=1 ./internal/format/reference ./internal/format -run '^(TestBufReturnsPinnedVersion|TestCorpusMatchesReference)$'
 
+  format:corpus:
+    desc: Fail when a format corpus input changed since the merge-base with BASE (default origin/$GITHUB_BASE_REF; skipped without either)
+    cmds:
+      - sh scripts/check-format-corpus.sh {{.BASE | default "" | shellQuote}}
+
   format:googleapis:
     desc: Compare easyp format on the pinned googleapis commit with the stored hashes of the pinned buf's output
     vars:
