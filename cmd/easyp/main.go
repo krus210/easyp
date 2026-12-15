@@ -111,6 +111,7 @@ func newApp() *cli.App {
 		Version:     version.System(),
 		Description: "Manage protobuf dependencies, lint APIs, generate code, and check compatibility.",
 		Commands: buildCommand(
+			api.Build{},
 			api.Lint{},
 			api.Mod{},
 			api.Get{},
@@ -123,6 +124,7 @@ func newApp() *cli.App {
 			api.Validate{},
 			api.BreakingCheck{},
 			api.Format{},
+			api.LSP{},
 		),
 		Flags: []cli.Flag{
 			flags.Frozen(),
